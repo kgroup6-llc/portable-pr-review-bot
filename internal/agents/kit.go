@@ -55,7 +55,7 @@ var builtinPrompts embed.FS
 var Prompts = []string{"review", "verify", "design", "followup", "summary"}
 
 var (
-	builtinOrder = []string{"logic", "security", "integration", "infra"}
+	builtinOrder = []string{"logic", "security", "performance", "integration", "infra"}
 	reserved     = []string{DesignAgent, FollowupAgent, VerifierAgent, SummaryAgent} // the pipeline's own runs
 	validName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )

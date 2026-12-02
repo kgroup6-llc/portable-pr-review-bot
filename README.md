@@ -193,6 +193,14 @@ minor release (0.x.0) may change settings, and its notes say what to do.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Acknowledgements
+
+The `performance` reviewer and the expanded `security` and `logic` focus areas are adapted from
+Anthropic's `code-review` skill in
+[anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins/blob/main/engineering/skills/code-review/SKILL.md)
+(Apache-2.0): its security / performance / correctness / maintainability review lenses, rewritten to fit
+this bot's per-reviewer focus format.
+
 ## License
 
 [MIT](LICENSE)

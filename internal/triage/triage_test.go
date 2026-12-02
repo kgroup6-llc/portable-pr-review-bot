@@ -152,7 +152,7 @@ func TestReviewerSelection(t *testing.T) {
 	}
 
 	code := Make(gh.PR{Additions: 40}, files("cmd/main.go"), k.Reviewers)
-	if !slices.Equal(code.Agents, []string{"logic", "security", "integration", "docs"}) {
+	if !slices.Equal(code.Agents, []string{"logic", "security", "performance", "integration", "docs"}) {
 		t.Errorf("code PR runs %v", code.Agents)
 	}
 	if code.ModelFor("security") != "opus" || code.ModelFor("logic") != "haiku" {
