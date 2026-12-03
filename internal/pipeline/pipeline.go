@@ -63,6 +63,12 @@ func CloseOutIfOver(st *store.Store, repo string, number int, p store.PRStatus) 
 	return 0, nil
 }
 
+// overBeforeReview reports that a PR was merged or closed, so a review of it has nothing left to do and must not spend
+// agents. A draft is not "over" — draft handling is the triage/skip path's, not this one's.
+func overBeforeReview(state string) bool {
+	return state == store.PRMerged || state == store.PRClosed
+}
+
 // Current returns d with the settings as they are now. The Settings page can change them while the daemon runs, so
 // each review, poll and page starts from Current rather than from the settings it was started with.
 func (d Deps) Current() Deps {
@@ -195,6 +201,20 @@ func Run(ctx context.Context, d Deps, id int64) (err error) {
 	}
 	_ = d.Store.SetLabels(id, d.Cfg.Shown(pr.Labels))
 	_ = d.Store.SetPRStatus(r.Repo, r.Number, PRStatus(pr))
+
+	// The PR was merged or closed before this review ran — it sat in the queue, this is a retry, or a stale event
+	// triggered it. There is nothing left to review, so skip before spending any agents on it, and close out any
+	// reviews of it still waiting for you. This is the freshest state (just fetched), so it also catches a PR that
+	// merged between being queued and being claimed.
+	if overBeforeReview(pr.State) {
+		if n, err := CloseOutIfOver(d.Store, r.Repo, r.Number, PRStatus(pr)); err != nil {
+			d.Log("%s: close out: %v", tag, err)
+		} else if n > 0 {
+			d.Log("%s: closed out %d review(s) waiting for you", tag, n)
+		}
+		d.Log("%s: %s before the review ran, skipping", tag, pr.State)
+		return d.Store.Finish(id, store.Ignored, pr.State+" before review", "", "")
+	}
 
 	// Idempotency: a stateless one-shot (ephemeral / CI / webhook) can be re-run against the same commit — a CI retry,
 	// a duplicate webhook delivery. When the data store already holds a record for this exact head, an automatic run
