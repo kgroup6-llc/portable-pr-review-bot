@@ -460,6 +460,24 @@ func TestSkipReview(t *testing.T) {
 	}
 }
 
+// A review skips before spending any agents once its PR is merged or closed; a draft or open PR still runs.
+func TestOverBeforeReview(t *testing.T) {
+	for _, c := range []struct {
+		state string
+		want  bool
+	}{
+		{store.PRMerged, true},
+		{store.PRClosed, true},
+		{store.PROpen, false},
+		{store.PRDraft, false},
+		{"", false},
+	} {
+		if got := overBeforeReview(c.state); got != c.want {
+			t.Errorf("overBeforeReview(%q) = %v, want %v", c.state, got, c.want)
+		}
+	}
+}
+
 // recordOutcome commits a durable record (labels and numbers only) when a data store is configured, skips a dry run,
 // and is a safe no-op without one.
 func TestRecordOutcome(t *testing.T) {
