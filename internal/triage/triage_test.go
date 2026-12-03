@@ -31,10 +31,10 @@ func TestMake(t *testing.T) {
 	}{
 		{"docs only", 400, files("README.md", "docs/adr/003.md"), "small", "haiku", "sonnet", false, true},
 		{"small code", 40, files("cmd/main.go"), "small", "haiku", "sonnet", false, false},
-		{"medium code", 300, files("internal/api/handler.go"), "medium", "sonnet", "opus", false, false},
-		{"small but risky", 30, files("terragrunt/prod/iam/policy.hcl"), "medium", "sonnet", "opus", true, false},
-		{"risky and bigger", 200, files("deploy/k8s/production/app.yaml"), "large", "opus", "opus", true, false},
-		{"huge", 2000, files("web/src/app.tsx"), "large", "opus", "opus", false, false},
+		{"medium code", 300, files("internal/api/handler.go"), "medium", "sonnet", "sonnet", false, false},
+		{"small but risky", 30, files("terragrunt/prod/iam/policy.hcl"), "medium", "sonnet", "sonnet", true, false},
+		{"risky and bigger", 200, files("deploy/k8s/production/app.yaml"), "large", "sonnet", "opus", true, false},
+		{"huge", 2000, files("web/src/app.tsx"), "large", "sonnet", "opus", false, false},
 	}
 	for _, c := range cases {
 		p := Make(gh.PR{Additions: c.lines}, c.files, builtin)
@@ -100,15 +100,15 @@ func TestDesignModel(t *testing.T) {
 
 // As the plan's limits fill up, reviews get cheaper; the verifier never drops below Sonnet.
 func TestWithin(t *testing.T) {
-	large := Make(gh.PR{Additions: 2000}, files("web/src/app.tsx"), builtin)   // opus → opus, design on fable
-	medium := Make(gh.PR{Additions: 300}, files("internal/api/x.go"), builtin) // sonnet → opus, design on opus
+	large := Make(gh.PR{Additions: 2000}, files("web/src/app.tsx"), builtin)   // sonnet → opus, design on fable
+	medium := Make(gh.PR{Additions: 300}, files("internal/api/x.go"), builtin) // sonnet → sonnet, design on opus
 	small := Make(gh.PR{Additions: 40}, files("cmd/main.go"), builtin)         // haiku → sonnet
 
-	if p := large.Within(0.74, "week", 0.75, 0.90); p.Models() != "opus → opus" || p.Effort != "" || p.Saving != "" {
+	if p := large.Within(0.74, "week", 0.75, 0.90); p.Models() != "sonnet → opus" || p.Effort != "" || p.Saving != "" {
 		t.Errorf("below the save line nothing changes: %s, effort %q", p.Models(), p.Effort)
 	}
 	p := large.Within(0.80, "week", 0.75, 0.90)
-	if p.Models() != "sonnet → sonnet · saving: week 80%" || p.DesignModel != "opus" || p.Effort != "medium" || !p.Design {
+	if p.Models() != "haiku → sonnet · saving: week 80%" || p.DesignModel != "opus" || p.Effort != "medium" || !p.Design {
 		t.Errorf("saving, large: %s, design %s (%v), effort %q", p.Models(), p.DesignModel, p.Design, p.Effort)
 	}
 	if p := medium.Within(0.80, "5h", 0.75, 0.90); p.Models() != "haiku → sonnet · saving: 5h 80%" || p.DesignModel != "sonnet" {

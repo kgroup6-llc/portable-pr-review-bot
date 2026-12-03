@@ -95,7 +95,7 @@ var (
 
 const (
 	smallLines = 150
-	largeLines = 800
+	largeLines = 1200
 )
 
 // Make plans the review of a PR: its tier and models, and which of the reviewers run on it.
@@ -122,9 +122,9 @@ func Make(pr gh.PR, files []gh.File, reviewers []agents.Reviewer) Plan {
 		p = Plan{Tier: "small", AgentModel: "haiku", VerifierModel: "sonnet"}
 		p.Reasons = append(p.Reasons, "docs only")
 	case lines > largeLines || (len(risky) > 0 && lines > smallLines):
-		p = Plan{Tier: "large", AgentModel: "opus", VerifierModel: "opus"}
+		p = Plan{Tier: "large", AgentModel: "sonnet", VerifierModel: "opus"}
 	case lines > smallLines || len(risky) > 0:
-		p = Plan{Tier: "medium", AgentModel: "sonnet", VerifierModel: "opus"}
+		p = Plan{Tier: "medium", AgentModel: "sonnet", VerifierModel: "sonnet"}
 	default:
 		p = Plan{Tier: "small", AgentModel: "haiku", VerifierModel: "sonnet"}
 	}
