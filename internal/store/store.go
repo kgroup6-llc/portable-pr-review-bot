@@ -697,31 +697,30 @@ const (
 )
 
 // CloseOut moves a PR's reviews out of "Needs you" and the queue once the PR is merged or closed: there is nothing
-// left to decide or to review. It reaches a review whenever it was made (an automatic one can be queued or even land
-// waiting for you after the merge), but leaves a review you asked for yourself (source "manual") alone — you can
-// review merged code on purpose, the way a manual run still proceeds on a merged PR. Like Supersede, a closed-out
-// review's undecided findings stay pending rather than counting as ones you dropped. It returns how many it closed.
+// left to decide or to review. It reaches every review of the PR, whenever it was made and however it was started
+// (automatic, a re-request, or one you asked for yourself) — a merged PR is simply gone from the list and the queue.
+// Like Supersede, a closed-out review's undecided findings stay pending rather than counting as ones you dropped. It
+// returns how many it closed.
 func (s *Store) CloseOut(repo string, number int, decision string) (int64, error) {
 	res, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '', decision = ?, finished_at = ?
-	  WHERE repo = ? AND number = ? AND status IN (?, ?) AND source != ?`,
-		Done, decision, now(), repo, number, AwaitingYou, Queued, "manual")
+	  WHERE repo = ? AND number = ? AND status IN (?, ?)`,
+		Done, decision, now(), repo, number, AwaitingYou, Queued)
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
 }
 
-// CloseOutKnownOver closes every waiting or queued auto review whose PR this store already knows is merged or closed.
-// A settled PR is never asked about again, so a review that was left behind before the close-out logic reached it
-// would sit in the list for good; this heals those (at startup). Manual reviews are left alone, as CloseOut leaves
-// them. It returns how many it closed.
+// CloseOutKnownOver closes every waiting or queued review whose PR this store already knows is merged or closed. A
+// settled PR is never asked about again, so a review that was left behind before the close-out logic reached it would
+// sit in the list for good; this heals those (at startup). It returns how many it closed.
 func (s *Store) CloseOutKnownOver() (int64, error) {
 	var total int64
 	for _, c := range []struct{ state, decision string }{{PRMerged, MergedFirst}, {PRClosed, ClosedFirst}} {
 		res, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '', decision = ?, finished_at = ?
-		  WHERE status IN (?, ?) AND source != ? AND EXISTS (
+		  WHERE status IN (?, ?) AND EXISTS (
 		    SELECT 1 FROM prs p WHERE p.repo = reviews.repo AND p.number = reviews.number AND p.state = ?)`,
-			Done, c.decision, now(), AwaitingYou, Queued, "manual", c.state)
+			Done, c.decision, now(), AwaitingYou, Queued, c.state)
 		if err != nil {
 			return total, err
 		}
