@@ -930,15 +930,18 @@ func TestReviewOfMergedPR(t *testing.T) {
 	want(t, page, `<details class="closedout"><summary class="sub">1 review no longer waiting for you: merged or closed on GitHub before you decided</summary>`,
 		fmt.Sprintf(`<a href="/r/%d">PR 5</a>`, id), "by @lena", "Nothing waiting for you.")
 
-	// A review you ask for once it's merged, of the merged code, still waits for you when you open it.
-	again := s.review(5, store.AwaitingYou, "1 need you")
+	// A review you ask for yourself (manual) once it's merged, of the merged code, still waits for you when you open it.
+	again, _ := s.st.Insert(&store.Review{Repo: "acme/infra", Number: 5, Title: "PR 5", Author: "dev",
+		HeadSHA: "aaa", Status: store.Running, Source: "manual"})
+	_ = s.st.SetPlan(again, "PR 5", "dev", "aaa", "medium", "sonnet → opus", "", 100, 20, 2)
+	_ = s.st.Finish(again, store.AwaitingYou, "1 need you", "", "")
 	s.srv.fetch = func(string, int) (gh.PR, error) {
 		return gh.PR{HeadSHA: "aaa", State: store.PRMerged, ClosedAt: time.Now().Add(-time.Hour)}, nil
 	}
 	_, page = s.get(fmt.Sprintf("/r/%d", again))
 	want(t, page, `<form id="decide"`)
 	if r, _ := s.st.Get(again); r.Status != store.AwaitingYou {
-		t.Errorf("a review started after the merge was closed out: %s %q", r.Status, r.Decision)
+		t.Errorf("a manual review of merged code was closed out: %s %q", r.Status, r.Decision)
 	}
 }
 

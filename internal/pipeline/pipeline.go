@@ -48,17 +48,14 @@ func PRStatus(pr gh.PR) store.PRStatus {
 	return store.PRStatus{State: pr.State, By: pr.MergedBy, ChangedAt: pr.ClosedAt}
 }
 
-// CloseOutIfOver moves a PR's reviews out of "Needs you" when the PR is merged or closed, and says how many it moved.
+// CloseOutIfOver moves a PR's reviews out of "Needs you" and the queue when the PR is merged or closed, and says how
+// many it moved.
 func CloseOutIfOver(st *store.Store, repo string, number int, p store.PRStatus) (int64, error) {
-	closed := p.ChangedAt
-	if closed.IsZero() {
-		closed = time.Now()
-	}
 	switch p.State {
 	case store.PRMerged:
-		return st.CloseOut(repo, number, store.MergedFirst, closed)
+		return st.CloseOut(repo, number, store.MergedFirst)
 	case store.PRClosed:
-		return st.CloseOut(repo, number, store.ClosedFirst, closed)
+		return st.CloseOut(repo, number, store.ClosedFirst)
 	}
 	return 0, nil
 }

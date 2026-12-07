@@ -146,6 +146,14 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err := st.ResetRunning(); err != nil {
 		return err
 	}
+	// Heal any auto review left waiting or queued for a PR already known merged or closed: once a PR's state is
+	// settled it is never asked about again, so one that slipped through before the close-out logic reached it would
+	// otherwise sit in the list for good.
+	if n, err := st.CloseOutKnownOver(); err != nil {
+		log.Printf("closing out reviews of merged or closed PRs: %v", err)
+	} else if n > 0 {
+		log.Printf("closed out %d review(s) of PRs already merged or closed", n)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err

@@ -100,7 +100,7 @@ func TestCloseOut(t *testing.T) {
 	other, _ := s.Insert(&Review{Repo: "o/r", Number: 2, Status: AwaitingYou})
 	before := time.Now().Add(-time.Second)
 
-	if n, err := s.CloseOut("o/r", 1, MergedFirst, time.Now()); err != nil || n != 1 {
+	if n, err := s.CloseOut("o/r", 1, MergedFirst); err != nil || n != 1 {
 		t.Fatalf("closed %d: %v", n, err)
 	}
 	r, _ := s.Get(waiting)
@@ -113,12 +113,8 @@ func TestCloseOut(t *testing.T) {
 	if r, _ := s.Get(other); r.Status != AwaitingYou {
 		t.Errorf("another PR's review was closed out: %s", r.Status)
 	}
-	if n, _ := s.CloseOut("o/r", 1, MergedFirst, time.Now()); n != 0 {
+	if n, _ := s.CloseOut("o/r", 1, MergedFirst); n != 0 {
 		t.Errorf("closed out %d again", n)
-	}
-	// A review you asked for after the merge, of the merged code, still waits for you.
-	if n, _ := s.CloseOut("o/r", 2, MergedFirst, time.Now().Add(-time.Hour)); n != 0 {
-		t.Errorf("closed out %d review(s) started after the merge", n)
 	}
 	if got, _ := s.ClosedOut(before); len(got) != 1 || got[0].ID != waiting {
 		t.Errorf("closed out since: %v", got)
@@ -127,9 +123,58 @@ func TestCloseOut(t *testing.T) {
 		t.Errorf("closed out in the future: %v", got)
 	}
 
+	// An auto review that only landed waiting for you after the merge still leaves the list, a queued one drops from
+	// the queue, but a review you asked for yourself (manual), of merged code, stays.
+	_, _ = s.Insert(&Review{Repo: "o/r", Number: 3, Status: AwaitingYou}) // auto by default
+	_, _ = s.Insert(&Review{Repo: "o/r", Number: 4, Status: Queued})      // auto by default
+	_, _ = s.Insert(&Review{Repo: "o/r", Number: 5, Status: AwaitingYou, Source: "manual"})
+	if n, _ := s.CloseOut("o/r", 3, MergedFirst); n != 1 {
+		t.Errorf("an auto review waiting after the merge must leave the list: closed %d", n)
+	}
+	if n, _ := s.CloseOut("o/r", 4, MergedFirst); n != 1 {
+		t.Errorf("a queued review of a merged PR must drop from the queue: closed %d", n)
+	}
+	if n, _ := s.CloseOut("o/r", 5, MergedFirst); n != 0 {
+		t.Errorf("a manual review of merged code must stay: closed %d", n)
+	}
+
 	_ = s.SetPRStatus("o/r", 1, PRStatus{State: PRMerged})
 	_ = s.SetPRStatus("o/r", 2, PRStatus{State: PROpen})
 	if rs, total, _ := s.History(HistoryFilter{PR: PRMerged}, 10, 0); total != 1 || rs[0].Number != 1 {
 		t.Errorf("history of merged PRs: %d %v", total, rs)
+	}
+}
+
+// CloseOutKnownOver heals reviews left waiting or queued for PRs this store already knows are over; manual and
+// still-open ones stay.
+func TestCloseOutKnownOver(t *testing.T) {
+	s := openTest(t)
+	mk := func(number int, status, source string) int64 {
+		id, _ := s.Insert(&Review{Repo: "o/r", Number: number, Status: status, Source: source})
+		return id
+	}
+	a := mk(1, AwaitingYou, "auto")   // merged → closed
+	q := mk(2, Queued, "auto")        // closed PR, queued → closed
+	m := mk(3, AwaitingYou, "manual") // merged, manual → kept
+	o := mk(4, AwaitingYou, "auto")   // open → kept
+	_ = s.SetPRStatus("o/r", 1, PRStatus{State: PRMerged})
+	_ = s.SetPRStatus("o/r", 2, PRStatus{State: PRClosed})
+	_ = s.SetPRStatus("o/r", 3, PRStatus{State: PRMerged})
+	_ = s.SetPRStatus("o/r", 4, PRStatus{State: PROpen})
+
+	if n, err := s.CloseOutKnownOver(); err != nil || n != 2 {
+		t.Fatalf("closed %d: %v, want 2", n, err)
+	}
+	if r, _ := s.Get(a); r.Status != Done || r.Decision != MergedFirst {
+		t.Errorf("merged auto review: %s %q, want done/%s", r.Status, r.Decision, MergedFirst)
+	}
+	if r, _ := s.Get(q); r.Status != Done || r.Decision != ClosedFirst {
+		t.Errorf("closed queued review: %s %q, want done/%s", r.Status, r.Decision, ClosedFirst)
+	}
+	if r, _ := s.Get(m); r.Status != AwaitingYou {
+		t.Errorf("a manual review of merged code was healed away: %s", r.Status)
+	}
+	if r, _ := s.Get(o); r.Status != AwaitingYou {
+		t.Errorf("an open PR's review was closed: %s", r.Status)
 	}
 }
