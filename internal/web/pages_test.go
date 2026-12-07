@@ -896,7 +896,7 @@ func TestReviewOfMergedPR(t *testing.T) {
 		t.Errorf("review is %s %q", r.Status, r.Decision)
 	}
 	_, page = s.get("/")
-	want(t, page, `No longer waiting for you: merged or closed on GitHub before you decided.`,
+	want(t, page, `<details class="closedout"><summary class="sub">1 review no longer waiting for you: merged or closed on GitHub before you decided</summary>`,
 		fmt.Sprintf(`<a href="/r/%d">PR 5</a>`, id), "by @lena", "Nothing waiting for you.")
 
 	// A review you ask for once it's merged, of the merged code, still waits for you when you open it.
@@ -908,5 +908,63 @@ func TestReviewOfMergedPR(t *testing.T) {
 	want(t, page, `<form id="decide"`)
 	if r, _ := s.st.Get(again); r.Status != store.AwaitingYou {
 		t.Errorf("a review started after the merge was closed out: %s %q", r.Status, r.Decision)
+	}
+}
+
+// A queued or running review shows a Stop button on the main page and its own page. Stopping a queued one marks it
+// stopped by you; a running one this process isn't running any more just says so.
+func TestStopReview(t *testing.T) {
+	s := newSite(t)
+	running := s.review(50, store.Running, "")
+	queued, _ := s.st.Insert(&store.Review{Repo: "acme/infra", Number: 51, Title: "PR 51", Author: "dev", HeadSHA: "aaa",
+		Status: store.Queued})
+	_, page := s.get("/")
+	want(t, page, fmt.Sprintf(`<form method="post" action="/r/%d">`, running), fmt.Sprintf(`<form method="post" action="/r/%d">`, queued),
+		`name="action" value="stop"`)
+	_, page = s.get(fmt.Sprintf("/r/%d", running))
+	want(t, page, `name="action" value="stop"`, ">Stop review</button>")
+
+	rec := s.post(fmt.Sprintf("/r/%d", queued), url.Values{"action": {"stop"}, "back": {"/"}})
+	if loc := rec.Header().Get("Location"); loc != "/?msg=Stopped." {
+		t.Errorf("redirect = %q", loc)
+	}
+	if r, _ := s.st.Get(queued); r.Status != store.Done || r.Decision != store.StoppedByYou {
+		t.Errorf("queued review is %s %q", r.Status, r.Decision)
+	}
+	rec = s.post(fmt.Sprintf("/r/%d", running), url.Values{"action": {"stop"}})
+	if loc := rec.Header().Get("Location"); loc != fmt.Sprintf("/r/%d?msg=It+isn%%27t+queued+or+running+any+more.", running) {
+		t.Errorf("redirect = %q", loc)
+	}
+	if r, _ := s.st.Get(running); r.Status != store.Running {
+		t.Errorf("a review this process isn't running was marked %s", r.Status)
+	}
+}
+
+// A review held back while the plan was nearly used up waits on the main page with what it would take, and Start
+// queues it as one you asked for, which the plan's usage no longer holds.
+func TestHeldBack(t *testing.T) {
+	s := newSite(t)
+	s.srv.d.Cfg.HoldAt = 70
+	held := s.review(60, store.Held, "held: your plan is at 82% of its 5h limit")
+	_, page := s.get("/")
+	want(t, page, `<h2 id="held" class="h2">Held back <span class="count need">1</span></h2>`, "at 70% or more",
+		fmt.Sprintf(`<a class="ttl" href="/r/%d">PR 60</a>`, held), "+100 −20 in 2 files", `value="start">Start review</button>`)
+	_, page = s.get(fmt.Sprintf("/r/%d", held))
+	want(t, page, "held: your plan is at 82% of its 5h limit", ">Start review</button>")
+
+	rec := s.post(fmt.Sprintf("/r/%d", held), url.Values{"action": {"start"}, "back": {"/"}})
+	if loc := rec.Header().Get("Location"); loc != "/?msg=Started." {
+		t.Errorf("redirect = %q", loc)
+	}
+	latest, _ := s.st.Latest("acme/infra", 60)
+	if latest.ID == held || latest.Status != store.Queued || latest.Source != "manual" {
+		t.Errorf("started review: %+v", latest)
+	}
+	if _, page = s.get("/"); strings.Contains(page, `id="held"`) {
+		t.Error("a started review is still held back")
+	}
+	rec = s.post(fmt.Sprintf("/r/%d", latest.ID), url.Values{"action": {"start"}})
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "isn%27t+held") {
+		t.Errorf("starting a queued review: redirect = %q", loc)
 	}
 }

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -460,20 +461,102 @@ func TestSkipReview(t *testing.T) {
 	}
 }
 
-// A review skips before spending any agents once its PR is merged or closed; a draft or open PR still runs.
-func TestOverBeforeReview(t *testing.T) {
+func TestWatchPR(t *testing.T) {
+	type look struct {
+		p    store.PRStatus
+		head string
+		err  error
+	}
+	open := store.PRStatus{State: store.PROpen}
+	watch := func(looks []look) (error, int) {
+		calls := 0
+		ctx, stop := context.WithCancelCause(context.Background())
+		defer stop(nil)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchPR(ctx, time.Millisecond, "aaa", func() (store.PRStatus, string, error) {
+				l := looks[min(calls, len(looks)-1)]
+				calls++
+				return l.p, l.head, l.err
+			}, stop)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watch never stopped the review")
+		}
+		return context.Cause(ctx), calls
+	}
+
+	cause, calls := watch([]look{{open, "aaa", nil}, {store.PRStatus{}, "", errors.New("502")},
+		{store.PRStatus{State: store.PRMerged, By: "dev"}, "aaa", nil}})
+	var over prOver
+	if !errors.As(cause, &over) || over.status.State != store.PRMerged || calls != 3 {
+		t.Errorf("cause %v after %d looks, want the PR merged after 3", cause, calls)
+	}
+	cause, calls = watch([]look{{open, "aaa", nil}, {store.PRStatus{State: store.PRDraft}, "bbb", nil}})
+	var moved prMoved
+	if !errors.As(cause, &moved) || moved.head != "bbb" || calls != 2 {
+		t.Errorf("cause %v after %d looks, want the PR moved to bbb after 2", cause, calls)
+	}
+
+	ctx, stop := context.WithCancelCause(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		watchPR(ctx, time.Hour, "aaa", func() (store.PRStatus, string, error) { return open, "aaa", nil }, stop)
+	}()
+	stop(nil)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch outlived its review")
+	}
+}
+
+func TestOverDecision(t *testing.T) {
 	for _, c := range []struct {
-		state string
-		want  bool
+		state  string
+		midway bool
+		want   string
 	}{
-		{store.PRMerged, true},
-		{store.PRClosed, true},
-		{store.PROpen, false},
-		{store.PRDraft, false},
-		{"", false},
+		{store.PRMerged, false, store.MergedUnreviewed}, {store.PRMerged, true, store.MergedMidway},
+		{store.PRClosed, false, store.ClosedUnreviewed}, {store.PRClosed, true, store.ClosedMidway},
 	} {
-		if got := overBeforeReview(c.state); got != c.want {
-			t.Errorf("overBeforeReview(%q) = %v, want %v", c.state, got, c.want)
+		if got := overDecision(c.state, c.midway); got != c.want {
+			t.Errorf("overDecision(%s, %v) = %q, want %q", c.state, c.midway, got, c.want)
+		}
+	}
+}
+
+// Stop stops the review running under that id, with the cause the review reads as stopped by you.
+func TestStop(t *testing.T) {
+	ctx, stop := context.WithCancelCause(context.Background())
+	stoppers.Store(int64(7), stop)
+	defer stoppers.Delete(int64(7))
+	if Stop(8) {
+		t.Error("stopped a review that isn't running")
+	}
+	if !Stop(7) || !errors.Is(context.Cause(ctx), errStopped) {
+		t.Errorf("cause %v, want stopped by you", context.Cause(ctx))
+	}
+}
+
+// A review the bot started by itself waits for you once the plan's fuller limit reaches HOLD_AT; one you started
+// runs, and HOLD_AT 100 never holds.
+func TestHolds(t *testing.T) {
+	for _, c := range []struct {
+		source string
+		used   float64
+		holdAt int
+		want   bool
+	}{
+		{"auto", 0.69, 70, false}, {"auto", 0.70, 70, true}, {"re-request", 0.95, 70, true}, {"new commits", 0.8, 70, true},
+		{"manual", 0.95, 70, false}, {"auto", 1.0, 100, false}, {"auto", 0.1, 0, true},
+	} {
+		if got := holds(c.source, c.used, c.holdAt); got != c.want {
+			t.Errorf("holds(%s, %.2f, %d) = %v, want %v", c.source, c.used, c.holdAt, got, c.want)
 		}
 	}
 }

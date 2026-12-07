@@ -439,6 +439,7 @@ func claude(ctx context.Context, dir, prompt string, args ...string) (*result, *
 	args = append(slices.Clone(baseArgs), args...)
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	cmd.Dir = dir
+	cmd.WaitDelay = 10 * time.Second // a stopped run returns even if a command it started still holds its output
 	bin, err := commandDir()
 	if err != nil {
 		return nil, nil, fmt.Errorf("gh-read: %w", err)
@@ -592,6 +593,7 @@ func run(ctx context.Context, dir, model, effort, prompt, schema string, timeout
 
 // runWith executes one run with the given tools and returns its structured output.
 func runWith(ctx context.Context, dir, model, effort, prompt, schema string, timeout time.Duration, tools []string) (json.RawMessage, Run, error) {
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := append([]string{"--model", model, "--json-schema", schema}, tools...)
@@ -603,7 +605,10 @@ func runWith(ctx context.Context, dir, model, effort, prompt, schema string, tim
 	}
 	res, u, err := claude(ctx, dir, prompt, append(args, modelArgs[model]...)...)
 	if err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case parent.Err() != nil:
+			return nil, Run{Usage: u}, fmt.Errorf("claude (%s) stopped: %w", model, context.Cause(parent))
+		case ctx.Err() != nil:
 			return nil, Run{Usage: u}, fmt.Errorf("claude (%s) timed out after %s", model, timeout)
 		}
 		return nil, Run{Usage: u}, fmt.Errorf("claude (%s): %w", model, err)

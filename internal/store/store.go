@@ -27,6 +27,7 @@ const (
 	Done        = "done"
 	Failed      = "failed"
 	Ignored     = "ignored"
+	Held        = "held" // requested while the plan was nearly used up: it waits for you to start it
 )
 
 // Finding statuses.
@@ -415,6 +416,15 @@ func (s *Store) ClaimNext(names []string) (*Review, error) {
 	return s.Get(id)
 }
 
+// HeldReviews returns the reviews held back while the plan was nearly used up, oldest first: the PRs you can start.
+// Only a PR's latest review counts, and ignored PRs and PRs since merged or closed are left out.
+func (s *Store) HeldReviews() ([]Review, error) {
+	return s.queryReviews(`WHERE status = ? AND id IN (SELECT max(id) FROM reviews GROUP BY repo, number)
+	  AND NOT EXISTS (SELECT 1 FROM ignored_prs i WHERE i.repo = reviews.repo AND i.number = reviews.number)
+	  AND NOT EXISTS (SELECT 1 FROM prs p WHERE p.repo = reviews.repo AND p.number = reviews.number AND p.state IN (?, ?))
+	  ORDER BY id`, Held, PRMerged, PRClosed)
+}
+
 // ResetRunning re-queues reviews that were interrupted (daemon restart).
 func (s *Store) ResetRunning() error {
 	_, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '' WHERE status = ?`, Queued, Running)
@@ -490,12 +500,13 @@ func (s *Store) AwaitingYou() ([]Review, error) {
 }
 
 // Failures returns the PRs whose latest review failed since the given time, newest first: the ones worth retrying.
-// Ignored PRs and dry runs are left out.
+// Ignored PRs, PRs since merged or closed, and dry runs are left out.
 func (s *Store) Failures(since time.Time) ([]Review, error) {
 	return s.queryReviews(`WHERE status = ? AND dry_run = 0 AND created_at >= ?
 	  AND id IN (SELECT max(id) FROM reviews GROUP BY repo, number)
 	  AND NOT EXISTS (SELECT 1 FROM ignored_prs i WHERE i.repo = reviews.repo AND i.number = reviews.number)
-	  ORDER BY id DESC`, Failed, since.UTC().Format(time.RFC3339))
+	  AND NOT EXISTS (SELECT 1 FROM prs p WHERE p.repo = reviews.repo AND p.number = reviews.number AND p.state IN (?, ?))
+	  ORDER BY id DESC`, Failed, since.UTC().Format(time.RFC3339), PRMerged, PRClosed)
 }
 
 func (s *Store) SetStage(id int64, stage string) error {
@@ -627,6 +638,29 @@ func (s *Store) PRsToCheck(waiting, other, recent time.Time, limit int) ([]PRKey
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// What a review says when its PR was merged or closed before it started, or while it ran: it reviews nothing then.
+const (
+	MergedUnreviewed = "merged before the review"
+	ClosedUnreviewed = "closed before the review"
+	MergedMidway     = "stopped: merged during the review"
+	ClosedMidway     = "stopped: closed during the review"
+	MovedMidway      = "superseded: new commits during the review"
+)
+
+// StoppedByYou is what a review says when you stopped it while it was queued or running.
+const StoppedByYou = "stopped by you"
+
+// StopQueued stops review id if it is still waiting in line, and says whether it was.
+func (s *Store) StopQueued(id int64) (bool, error) {
+	res, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '', decision = ?, finished_at = ? WHERE id = ? AND status = ?`,
+		Done, StoppedByYou, now(), id, Queued)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // What a review waiting for you says once its PR is merged or closed first.
