@@ -30,7 +30,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/version"
 )
 
-//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js dispatch.js icon.svg favicon.png fonts/Inter.woff2 fonts/Archivo.woff2 fonts/SpaceMono-400.woff2 fonts/SpaceMono-700.woff2
+//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js dispatch.js fresh.js icon.svg favicon.png fonts/Inter.woff2 fonts/Archivo.woff2 fonts/SpaceMono-400.woff2 fonts/SpaceMono-700.woff2
 var files embed.FS
 
 var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
@@ -246,8 +246,9 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /r/{id}", s.review)
 	mux.HandleFunc("POST /r/{id}", s.act)
 	mux.HandleFunc("GET /active.json", s.active)
+	mux.HandleFunc("GET /waiting.json", s.waiting)
 	mux.HandleFunc("GET /update.json", s.updateStatus)
-	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "dispatch.js", "icon.svg", "favicon.png"} {
+	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "dispatch.js", "fresh.js", "icon.svg", "favicon.png"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) })
 	}
 	// Self-hosted woff2 fonts (font-src 'self'); served with the right type since nosniff is on, and cached hard.

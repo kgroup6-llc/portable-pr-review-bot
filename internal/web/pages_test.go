@@ -272,6 +272,37 @@ func TestRunningLine(t *testing.T) {
 	}
 }
 
+// The inbox's live refresh: /waiting.json lists the review ids still waiting for you (GitHub isn't asked in tests),
+// the inbox loads fresh.js, and fresh.js polls that endpoint.
+func TestWaitingFresh(t *testing.T) {
+	s := newSite(t)
+	a := s.review(7, store.AwaitingYou, "")
+	s.review(8, store.AwaitingYou, "")
+	s.review(9, store.Done, "") // not waiting → not listed
+
+	code, body := s.get("/waiting.json")
+	var got struct{ Waiting []int64 }
+	if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil {
+		t.Fatalf("waiting.json: %d %v %s", code, err, body)
+	}
+	has := map[int64]bool{}
+	for _, id := range got.Waiting {
+		has[id] = true
+	}
+	if len(got.Waiting) != 2 || !has[a] {
+		t.Errorf("waiting = %v, want the two awaiting_you reviews", got.Waiting)
+	}
+
+	if _, page := s.get("/"); !strings.Contains(page, `<script src="/fresh.js" defer></script>`) {
+		t.Error("the inbox should load fresh.js")
+	}
+	rec := httptest.NewRecorder()
+	s.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost:12346/fresh.js", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `fetch("/waiting.json"`) {
+		t.Errorf("fresh.js: %d", rec.Code)
+	}
+}
+
 func TestSince(t *testing.T) {
 	for d, want := range map[time.Duration]string{45 * time.Second: "45s", 7*time.Minute + 45*time.Second: "7m 45s",
 		62*time.Minute + 5*time.Second: "1h 2m"} {

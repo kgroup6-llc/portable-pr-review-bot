@@ -232,6 +232,45 @@ func TestFailures(t *testing.T) {
 	}
 }
 
+// WaitingToRecheck feeds the inbox's live refresh: waiting PRs whose state is stale, never merged/closed, never a
+// non-waiting review.
+func TestWaitingToRecheck(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "reviews.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mk := func(number int, status string) {
+		if _, err := s.Insert(&Review{Repo: "o/r", Number: number, Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(1, AwaitingYou) // never checked → always stale
+	mk(2, AwaitingYou) // checked just now → not stale until later
+	_ = s.SetPRStatus("o/r", 2, PRStatus{State: PROpen})
+	mk(3, AwaitingYou) // merged → never rechecked
+	_ = s.SetPRStatus("o/r", 3, PRStatus{State: PRMerged})
+	mk(4, Done) // not waiting → never rechecked
+
+	has := func(before time.Time) map[int]bool {
+		due, err := s.WaitingToRecheck(before, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[int]bool{}
+		for _, k := range due {
+			m[k.Number] = true
+		}
+		return m
+	}
+	if got := has(time.Now().Add(-10 * time.Second)); !got[1] || got[2] || got[3] || got[4] {
+		t.Errorf("stale-only = %v, want only #1 (never-checked waiting PR)", got)
+	}
+	if got := has(time.Now().Add(time.Hour)); !got[1] || !got[2] || got[3] || got[4] {
+		t.Errorf("all-stale = %v, want #1 and #2 (merged #3 and done #4 left out)", got)
+	}
+}
+
 // Edit provenance: the bot's proposal is frozen when the verifier settles a finding, so a later human edit on post
 // doesn't erase it. This is what lets us tell a finding posted word for word from one reworded.
 func TestAuthoredCommentProvenance(t *testing.T) {
