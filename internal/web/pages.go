@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -101,6 +102,46 @@ func (s *server) active(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// freshRecheck is how stale a waiting PR's state may be before the inbox's live refresh asks GitHub about it again;
+// freshBatch caps the asks per refresh, so a page open in front of you can't outrun GitHub's rate limit however fast
+// it polls. These are GitHub reads, not Claude runs — they don't touch the plan.
+const (
+	freshRecheck = 20 * time.Second
+	freshBatch   = 20
+)
+
+// waiting backs fresh.js: it re-checks the waiting PRs whose state is stale, so a PR merged or closed on GitHub leaves
+// "Needs you" at once, then returns the review ids still waiting for you. The page drops any card whose id is gone, so
+// you never open one for a PR that's already merged. It uses the ambient login, like the background PR check does.
+func (s *server) waiting(w http.ResponseWriter, r *http.Request) {
+	if s.d.GH != nil {
+		if due, err := s.d.Store.WaitingToRecheck(time.Now().Add(-freshRecheck), freshBatch); err == nil {
+			for _, k := range due {
+				pr, err := s.d.GH.GetPR(k.Repo, k.Number)
+				if err != nil {
+					_ = s.d.Store.TouchPR(k.Repo, k.Number)
+					continue
+				}
+				st := pipeline.PRStatus(pr)
+				_ = s.d.Store.SetPRStatus(k.Repo, k.Number, st)
+				_, _ = pipeline.CloseOutIfOver(s.d.Store, k.Repo, k.Number, st)
+			}
+		}
+	}
+	rs, err := s.d.Store.AwaitingYou()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	ids := make([]int64, 0, len(rs))
+	for _, rev := range rs {
+		ids = append(ids, rev.ID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"waiting": ids})
 }
 
 var fates = map[string]string{
