@@ -314,11 +314,11 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	status := PRStatus(pr)
 	_ = d.Store.SetPRStatus(r.Repo, r.Number, status)
 
-	// Merged or closed before this review ran — it sat in the queue, this is a retry, or a stale event triggered it.
-	// There is nothing left to review, so skip before spending any agents on it, and close out any reviews of it still
-	// waiting for you. A review you asked for yourself (manual) still runs, of the merged code. This is the freshest
-	// state, so it also catches a PR that merged between being queued and being claimed.
-	if status.Over() && r.Source != "manual" {
+	// Merged or closed before this review ran — it sat in the queue, this is a retry, a re-request, or a stale event
+	// triggered it. There is nothing left to review, so skip before spending any agents on it, however it was started,
+	// and close out any reviews of it still waiting for you. This is the freshest state, so it also catches a PR that
+	// merged between being queued and being claimed.
+	if status.Over() {
 		if n, err := CloseOutIfOver(d.Store, r.Repo, r.Number, status); err == nil && n > 0 {
 			d.Log("%s: closed out %d review(s) waiting for you", tag, n)
 		}
