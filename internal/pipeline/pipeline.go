@@ -63,10 +63,76 @@ func CloseOutIfOver(st *store.Store, repo string, number int, p store.PRStatus) 
 	return 0, nil
 }
 
-// overBeforeReview reports that a PR was merged or closed, so a review of it has nothing left to do and must not spend
-// agents. A draft is not "over" — draft handling is the triage/skip path's, not this one's.
-func overBeforeReview(state string) bool {
-	return state == store.PRMerged || state == store.PRClosed
+// prWatch is how often a running review asks GitHub whether its PR is still open, at the commit it reviews.
+var prWatch = time.Minute
+
+// prOver is the cause a review is stopped with: its PR was merged or closed while it ran.
+type prOver struct{ status store.PRStatus }
+
+func (o prOver) Error() string { return "the PR was " + o.status.State }
+
+// prMoved is the cause a review is stopped with when its PR gets new commits while it runs: head is the new one.
+type prMoved struct{ head string }
+
+func (m prMoved) Error() string { return "the PR moved to " + m.head }
+
+// watchPR stops a review of the PR at commit head, through stop, once the PR is merged or closed, or gets new
+// commits: nobody would read the rest of it. A failed look at the PR changes nothing; the next one may work.
+func watchPR(ctx context.Context, every time.Duration, head string, look func() (store.PRStatus, string, error),
+	stop context.CancelCauseFunc) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		switch p, now, err := look(); {
+		case err != nil:
+		case p.Over():
+			stop(prOver{p})
+			return
+		case now != "" && now != head:
+			stop(prMoved{now})
+			return
+		}
+	}
+}
+
+// overDecision is what a review of a merged or closed PR says: before it started, or midway when it was stopped.
+func overDecision(state string, midway bool) string {
+	switch {
+	case state == store.PRMerged && midway:
+		return store.MergedMidway
+	case state == store.PRMerged:
+		return store.MergedUnreviewed
+	case midway:
+		return store.ClosedMidway
+	}
+	return store.ClosedUnreviewed
+}
+
+// errStopped is the cause a review is stopped with when you stop it.
+var errStopped = errors.New("stopped by you")
+
+// stoppers holds how to stop each review running in this process, by its id.
+var stoppers sync.Map
+
+// Stop stops the running review id, as if it had been asked to stop by you, and says whether one was running here.
+// What it found so far is dropped and nothing is posted.
+func Stop(id int64) bool {
+	f, ok := stoppers.Load(id)
+	if ok {
+		f.(context.CancelCauseFunc)(errStopped)
+	}
+	return ok
+}
+
+// holds reports whether a review waits for you to start it: one the bot started by itself, while the plan's fuller
+// limit is at holdAt% or more. One you started always runs.
+func holds(source string, used float64, holdAt int) bool {
+	return source != "manual" && holdAt < 100 && used >= float64(holdAt)/100
 }
 
 // Current returns d with the settings as they are now. The Settings page can change them while the daemon runs, so
@@ -154,19 +220,67 @@ func (d Deps) skipReview(r *store.Review, sha string) bool {
 }
 
 // Run reviews the PR behind review id. It records every outcome in the store and only returns an error for
-// failures it could not record.
-func Run(ctx context.Context, d Deps, id int64) (err error) {
+// failures it could not record. If the PR gets new commits while it runs, the review stops and a review of the new
+// head takes its place at once.
+func Run(ctx context.Context, d Deps, id int64) error {
+	for {
+		var next int64
+		if err := run(ctx, d, id, &next); err != nil || next == 0 || ctx.Err() != nil {
+			return err
+		}
+		id = next
+	}
+}
+
+// run is one review of Run. When the review stops for new commits, next is the review of the new head.
+func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	r, err := d.Store.Get(id)
 	if err != nil {
 		return err
 	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	stoppers.Store(id, stop)
+	defer stoppers.Delete(id)
 	tag := fmt.Sprintf("%s#%d", r.Repo, r.Number)
 	stage := func(format string, args ...any) {
 		s := fmt.Sprintf(format, args...)
 		_ = d.Store.SetStage(id, s)
 		d.Log("%s: %s", tag, s)
 	}
+	skip := func(decision string) error {
+		d.Log("%s: %s", tag, decision)
+		return d.Store.Finish(id, store.Done, decision, "", "")
+	}
+	// halt ends the review if it was stopped, and says whether it was: its PR was merged or closed while it ran, got
+	// new commits (a review of those takes its place), or you stopped it.
+	halt := func() (bool, error) {
+		var over prOver
+		var moved prMoved
+		switch cause := context.Cause(ctx); {
+		case errors.As(cause, &over):
+			_ = d.Store.SetPRStatus(r.Repo, r.Number, over.status)
+			return true, skip(overDecision(over.status.State, true))
+		case errors.As(cause, &moved):
+			if err := skip(store.MovedMidway); err != nil {
+				return true, err
+			}
+			nid, err := d.Store.Insert(&store.Review{Repo: r.Repo, Number: r.Number, URL: r.URL, Title: r.Title,
+				Author: r.Author, HeadSHA: moved.head, Status: store.Running, Source: r.Source, DryRun: r.DryRun, Deep: r.Deep})
+			if err == nil {
+				*next = nid
+				d.Log("%s: reviewing %.7s instead", tag, moved.head)
+			}
+			return true, err
+		case errors.Is(cause, errStopped):
+			return true, skip(store.StoppedByYou)
+		}
+		return false, nil
+	}
 	fail := func(e error) error {
+		if halted, err := halt(); halted {
+			return err
+		}
 		d.Log("%s: failed: %v", tag, e)
 		return d.Store.Finish(id, store.Failed, "failed", "", e.Error())
 	}
@@ -200,20 +314,25 @@ func Run(ctx context.Context, d Deps, id int64) (err error) {
 		return fail(fmt.Errorf("fetch PR: %w", err))
 	}
 	_ = d.Store.SetLabels(id, d.Cfg.Shown(pr.Labels))
-	_ = d.Store.SetPRStatus(r.Repo, r.Number, PRStatus(pr))
+	status := PRStatus(pr)
+	_ = d.Store.SetPRStatus(r.Repo, r.Number, status)
 
-	// The PR was merged or closed before this review ran — it sat in the queue, this is a retry, or a stale event
-	// triggered it. There is nothing left to review, so skip before spending any agents on it, and close out any
-	// reviews of it still waiting for you. This is the freshest state (just fetched), so it also catches a PR that
-	// merged between being queued and being claimed.
-	if overBeforeReview(pr.State) {
-		if n, err := CloseOutIfOver(d.Store, r.Repo, r.Number, PRStatus(pr)); err != nil {
-			d.Log("%s: close out: %v", tag, err)
-		} else if n > 0 {
+	// Merged or closed before this review ran — it sat in the queue, this is a retry, or a stale event triggered it.
+	// There is nothing left to review, so skip before spending any agents on it, and close out any reviews of it still
+	// waiting for you. A review you asked for yourself (manual) still runs, of the merged code. This is the freshest
+	// state, so it also catches a PR that merged between being queued and being claimed.
+	if status.Over() && r.Source != "manual" {
+		if n, err := CloseOutIfOver(d.Store, r.Repo, r.Number, status); err == nil && n > 0 {
 			d.Log("%s: closed out %d review(s) waiting for you", tag, n)
 		}
-		d.Log("%s: %s before the review ran, skipping", tag, pr.State)
-		return d.Store.Finish(id, store.Ignored, pr.State+" before review", "", "")
+		return skip(overDecision(status.State, false))
+	}
+	// While it runs, watch the PR: stop and don't post if it is merged or closed, or restart on new commits.
+	if !status.Over() {
+		go watchPR(ctx, prWatch, pr.HeadSHA, func() (store.PRStatus, string, error) {
+			pr, err := ghc.GetPR(r.Repo, r.Number)
+			return PRStatus(pr), pr.HeadSHA, err
+		}, stop)
 	}
 
 	// Idempotency: a stateless one-shot (ephemeral / CI / webhook) can be re-run against the same commit — a CI retry,
@@ -240,6 +359,13 @@ func Run(ctx context.Context, d Deps, id int64) (err error) {
 		plan = plan.Deep() // you asked for it: no usage savings
 	} else if u, ok := usageNow(ctx, d, stage); ok {
 		used, window := u.Peak(time.Now())
+		if holds(r.Source, used, d.Cfg.HoldAt) {
+			_ = d.Store.SetPlan(id, pr.Title, pr.Author, pr.HeadSHA, plan.Tier, plan.Models(), strings.Join(plan.Reasons, " · "),
+				pr.Additions, pr.Deletions, pr.Files)
+			decision := fmt.Sprintf("held: your plan is at %.0f%% of its %s limit", used*100, window)
+			d.Log("%s: %s", tag, decision)
+			return d.Store.Finish(id, store.Held, decision, "", "")
+		}
 		plan = plan.Within(used, window, float64(d.Cfg.SaveAt)/100, float64(d.Cfg.MinAt)/100)
 		if plan.Saving != "" {
 			d.Log("%s: %s at %s effort", tag, plan.Models(), plan.Effort)
@@ -413,6 +539,9 @@ func Run(ctx context.Context, d Deps, id int64) (err error) {
 			cands = append(cands, agents.NewCandidate(fid, res.agent, f))
 		}
 	}
+	if halted, err := halt(); halted {
+		return err
+	}
 	if len(failed) == len(plan.Agents) {
 		return fail(fmt.Errorf("all reviewers failed: %s", strings.Join(failed, "; ")))
 	}
@@ -429,6 +558,9 @@ func Run(ctx context.Context, d Deps, id int64) (err error) {
 	ver, run, err := kit.Verify(ctx, plan.VerifierModel, in, cands, strings.Join(accounts, "\n"), d.Cfg.AgentTimeout)
 	_ = d.Store.AddCost(id, run.Cost)
 	saveRun(d, id, agents.VerifierAgent, plan.VerifierModel, len(ver.Verdicts), run, err)
+	if halted, err := halt(); halted {
+		return err
+	}
 	if err != nil {
 		d.Log("%s: verifier failed, its %d finding(s) go to the confirmation page unverified: %v", tag, len(cands), err)
 	} else {
