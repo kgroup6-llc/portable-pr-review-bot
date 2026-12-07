@@ -640,6 +640,33 @@ func (s *Store) PRsToCheck(waiting, other, recent time.Time, limit int) ([]PRKey
 	return out, rows.Err()
 }
 
+// WaitingToRecheck returns the PRs with a review waiting for you whose state GitHub hasn't been asked for since
+// `before` (never-asked included), the stalest first, at most limit. Merged or closed PRs are left out. It backs the
+// inbox's live refresh: a page open in front of you re-checks its waiting cards often, so a merged one drops off at
+// once, without changing how the background poll paces everything else.
+func (s *Store) WaitingToRecheck(before time.Time, limit int) ([]PRKey, error) {
+	rows, err := s.db.Query(`SELECT r.repo, r.number FROM reviews r
+	  LEFT JOIN prs p ON p.repo = r.repo AND p.number = r.number
+	  WHERE r.status = ? AND coalesce(p.state, '') NOT IN (?, ?)
+	  GROUP BY r.repo, r.number
+	  HAVING coalesce(max(p.checked_at), '') < ?
+	  ORDER BY coalesce(max(p.checked_at), ''), max(r.id) DESC LIMIT ?`,
+		AwaitingYou, PRMerged, PRClosed, before.UTC().Format(time.RFC3339), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PRKey
+	for rows.Next() {
+		var k PRKey
+		if err := rows.Scan(&k.Repo, &k.Number); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // What a review says when its PR was merged or closed before it started, or while it ran: it reviews nothing then.
 const (
 	MergedUnreviewed = "merged before the review"

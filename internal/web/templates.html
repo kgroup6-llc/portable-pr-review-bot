@@ -857,7 +857,7 @@
     {{if .Recent}}{{template "review-table" .Recent}}{{else}}<div class="empty">No reviews yet.</div>{{end}}
   </section>
 </main>
-<script src="/dispatch.js" defer></script>
+<script src="/dispatch.js" defer></script><script src="/fresh.js" defer></script>
 {{template "foot"}}{{end}}
 
 {{define "crumb-root"}}{{if eq . "history"}}<a href="/history">History</a>{{else}}<a href="/">Reviews</a>{{end}} <span aria-hidden="true">/</span>{{end}}
