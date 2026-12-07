@@ -400,7 +400,8 @@
   .prpill.open { background: var(--green); } .prpill.draft { background: var(--s1); color: var(--text); }
   .prpill.merged { background: var(--mauve); } .prpill.closed { background: var(--red); }
   .closedout { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-radius: 10px; border: 1px dashed var(--s1); font-size: 14px; }
-  .closedout ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+  .closedout > summary { cursor: pointer; }
+  .closedout ul { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   .closedout li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 
   /* The footer */
@@ -797,9 +798,9 @@
       <div class="tray">{{range .Cards}}{{template "d-ticket" (dict "C" . "Token" $.Token)}}{{end}}</div>
       <div class="swbar"><button class="btn sub swlater" type="button">← Later</button><span class="swcount"></span><span class="swhint">drag the card, or use its buttons</span></div>
     </div>{{else}}<div class="empty">Nothing waiting for you.</div>{{end}}
-    {{with .ClosedOut}}<div class="closedout"><p class="sub">No longer waiting for you: merged or closed on GitHub before you decided.</p>
+    {{with .ClosedOut}}<details class="closedout"><summary class="sub">{{plural (len .) "review" "reviews"}} no longer waiting for you: merged or closed on GitHub before you decided</summary>
       <ul>{{range .}}<li>{{template "pr-icon" .PR}}<a href="/r/{{.ID}}">{{.Title}}</a>
-        <span class="sub"><span class="mono">{{repoName .Repo}}#{{.Number}}</span> · {{prTitle .PR}}</span></li>{{end}}</ul></div>{{end}}
+        <span class="sub"><span class="mono">{{repoName .Repo}}#{{.Number}}</span> · {{prTitle .PR}}</span></li>{{end}}</ul></details>{{end}}
   </section>
 
   <div data-running-all>{{if .Active}}<section class="dispatch runsect" id="running" aria-labelledby="running-h">
@@ -812,7 +813,7 @@
             <a class="mid" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
             <a class="rtitle" href="/r/{{.ID}}">{{.Title}}</a>
             {{if .Deep}}<span class="tag deep">deep</span>{{end}}{{template "labels" .Labels}}{{template "channel-tag" .Channel}}
-            <span class="rspace"></span>{{if .CostUSD}}<span class="rcost">{{money .CostUSD}} so far</span>{{end}}{{template "gh-pr-small" .URL}}
+            <span class="rspace"></span>{{if .CostUSD}}<span class="rcost">{{money .CostUSD}} so far</span>{{end}}{{template "gh-pr-small" .URL}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="/"><button class="btn small" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop</button></form>
           </div>
           {{template "running-line" .}}
           {{template "steps" .}}
@@ -820,6 +821,21 @@
       </div>
     </div>
   </section>{{end}}</div>
+
+  {{if .HeldBack}}<section class="sect" aria-labelledby="held">
+    <div class="sechead"><h2 id="held" class="h2">Held back <span class="count need">{{len .HeldBack}}</span></h2></div>
+    <p class="fine">Requested while your Claude plan was at {{.HoldAt}}% or more of its limit, so they wait for you. Start the ones worth what is left.</p>
+    {{range .HeldBack}}<article class="card row">
+      <div class="main">
+        <a class="ttl" href="/r/{{.ID}}">{{.Title}}</a>
+        <div class="meta"><a class="mono pr" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
+          <span>by <b>@{{.Author}}</b></span>{{if ne .Source "auto"}}<span>{{.Source}}</span>{{end}}{{with .Tier}}<span class="size {{sizeKind .}}">{{.}}</span>{{end}}
+          <span class="mono">+{{.Additions}} −{{.Deletions}} in {{.Files}} files</span>{{template "labels" .Labels}}<span>{{ago .CreatedAt}}</span></div>
+      </div>
+      <div class="tail">{{template "gh-pr" .URL}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="/">
+        <button class="btn primary small" name="action" value="start">Start review</button></form></div>
+    </article>{{end}}
+  </section>{{end}}
 
   {{if .Failed}}<section class="sect" aria-labelledby="failed">
     <div class="sechead"><h2 id="failed" class="h2">Failed · last 7 days</h2>
@@ -1012,9 +1028,11 @@
         {{with .R.Decision}}<p>{{.}}</p>{{end}}
         {{template "approval" .R}}
         {{if and (ne .R.Status "queued") (ne .R.Status "running") (not .Newer)}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}">
-          <div class="grid2">{{if eq .R.Status "failed"}}<button class="btn primary" name="action" value="rereview">{{template "i-retry"}}Retry</button>{{else}}<button class="btn" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>{{end}}
+          <div class="grid2">{{if eq .R.Status "failed"}}<button class="btn primary" name="action" value="rereview">{{template "i-retry"}}Retry</button>{{else if eq .R.Status "held"}}<button class="btn primary" name="action" value="start" title="Review it now, at its latest commit">Start review</button>{{else}}<button class="btn" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>{{end}}
             <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></div></form>
-        {{else if .Newer}}<p class="fine">A newer review of this PR exists.</p>{{else}}<p class="fine">It's being reviewed now.</p>{{end}}
+        {{else if .Newer}}<p class="fine">A newer review of this PR exists.</p>{{else}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}">
+          <p class="fine">It's being reviewed now.</p>
+          <button class="btn" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop review</button></form>{{end}}
       </div>{{end}}
 
       <dl class="card facts">
@@ -1304,6 +1322,11 @@
       <div class="zbar"><span class="z1" style="width: {{.Usual}}%"></span><span class="z2" style="width: {{.Cheaper}}%"></span><span class="z3" style="width: {{.Cheapest}}%"></span>
         {{if ge $.Usage 0}}<span class="now" style="left: {{$.Mark}}%" title="Now: {{$.Usage}}% of the fuller limit"></span>{{end}}</div>
       <div class="zlabels" style="grid-template-columns: {{.Usual}}% {{.Cheaper}}% {{.Cheapest}}%"><span>Usual models{{if ge $.Usage 0}} · now {{$.Usage}}%{{end}}</span><span>Cheaper</span><span>Cheapest</span></div>
+    </div>{{end}}
+    {{with index .F "HOLD_AT"}}<div class="srow" data-row data-label="Hold requested reviews from" data-unit="%">
+      <div class="what"><span class="slabel"><label for="s-HOLD_AT">Hold requested reviews from</label>{{template "changed" .}}</span>
+        <p class="desc">Of the same limit: a requested review waits on the main page until you start it, so you choose what the rest of the plan goes to. 100 never holds one.</p></div>
+      <div class="ctl">{{template "number" (num . 0 100 "% used")}}{{template "set-note" .}}</div>
     </div>{{end}}
     {{with index .F "SAVE_AT"}}<div class="srow" data-row data-label="Cheaper models from" data-unit="%">
       <div class="what"><span class="slabel"><label for="s-SAVE_AT">Cheaper models from</label>{{template "changed" .}}</span>
