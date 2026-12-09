@@ -814,7 +814,7 @@
           <div class="rwork-head">
             <a class="mid" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
             <a class="rtitle" href="/r/{{.ID}}">{{.Title}}</a>
-            {{if .Deep}}<span class="tag deep">deep</span>{{end}}{{template "labels" .Labels}}{{template "channel-tag" .Channel}}
+            {{if .Deep}}<span class="tag deep">deep</span>{{end}}{{if or .Additions .Deletions}}<span class="mono">+{{.Additions}} −{{.Deletions}}</span>{{end}}{{template "labels" .Labels}}{{template "channel-tag" .Channel}}
             <span class="rspace"></span>{{if .CostUSD}}<span class="rcost">{{money .CostUSD}} so far</span>{{end}}{{template "gh-pr-small" .URL}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="/"><button class="btn small" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop</button></form>
           </div>
           {{template "running-line" .}}
