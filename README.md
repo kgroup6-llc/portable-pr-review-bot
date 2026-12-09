@@ -18,8 +18,8 @@ login.
    medium or large, and pick the models: Haiku, Sonnet or Opus reviewers, and a verifier never weaker than Sonnet. As
    your Claude plan fills up, it moves to cheaper models from 75% of the 5-hour or weekly limit, and to the cheapest,
    without the design review, from 90%.
-3. **It reviews.** Reviewers for logic, security, integration with other services and, when infra files change,
-   infra and rollout run in parallel, read-only, in a checkout of the PR; they can read the org's other repos but post
+3. **It reviews.** Reviewers for logic, security, performance, integration with other services, comments that add
+   nothing and, when infra files change, infra and rollout run in parallel, read-only, in a checkout of the PR; they can read the org's other repos but post
    nothing. You can change them or add your own. A **design reviewer** judges the approach on the first review of a
    medium or large PR, on PRs that touch an ADR and on reviews you start; on a re-review, a **follow-up check** says
    what became of each earlier finding.
@@ -111,12 +111,13 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `WATERMARK` | `🤖 personal-review-bot`: ends every comment the bot posts, followed by its certainty |
 | `SHOW_LABELS` | `risk/,auto-risk/`: PR labels to show, by prefix, in a column of the lists and on a review, coloured by the level they end in (`/high`, `/medium`, `/low`) |
 | `LABELS_TITLE` | empty: that column's heading, named after the labels (`risk/` and `auto-risk/` make it Risk) |
-| `HOLD_AT` | `70`: % of the plan's 5-hour or weekly limit from which a requested review waits on the page until you start it (`100` = never) |
+| `USE_CREDITS` | `0`: off by default in this fork. `1`: while usage credits (extra usage) are on and have room, reviews keep the usual models however full the plan is (spending credits) |
 | `SAVE_AT` | `50`: % of the plan's 5-hour or weekly limit from which reviews use cheaper models |
 | `MIN_AT` | `70`: % from which they use the cheapest, without the design review |
 | `POLL_SECONDS` | `120`: how often to look for review requests |
 | `PARALLEL` | `2`: reviews at a time |
 | `AGENT_TIMEOUT_MINUTES` | `20`: how long one reviewer may run |
+| `AUTO_REVIEW` | `1`: review new requests on its own; `0` lists them on the page, with size and labels, until you start them |
 | `SKIP_DRAFTS` | `1`: leave draft PRs until they're ready |
 | `MAX_AGE_DAYS` | `14`: skip PRs with no activity for this long, until there is some; `0` never skips |
 | `ADDR` | `127.0.0.1:12346`: where the page is served, on this computer only |
@@ -160,7 +161,7 @@ Resources sized or priced above what the change needs: instance types, replicas,
 lifecycle rules. Report only what costs real money, with the cheaper setting.
 ```
 
-A file named after a built-in reviewer (`logic`, `security`, `integration`, `infra`) changes only what it sets:
+A file named after a built-in reviewer (`logic`, `security`, `performance`, `integration`, `infra`, `comments`) changes only what it sets:
 `model: opus` alone pins the security reviewer to Opus.
 
 **Prompts** (`review`, `verify`, `design`, `followup`, `summary`) are Go
@@ -200,7 +201,9 @@ The `performance` reviewer and the expanded `security` and `logic` focus areas a
 Anthropic's `code-review` skill in
 [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins/blob/main/engineering/skills/code-review/SKILL.md)
 (Apache-2.0): its security / performance / correctness / maintainability review lenses, rewritten to fit
-this bot's per-reviewer focus format.
+this bot's per-reviewer focus format. The `security` reviewer now builds on the upstream rewrite (which draws on
+Anthropic's claude-code-security-review among others), with those additions — access control, unescaped output,
+CSRF, encryption in transit and at rest — folded in.
 
 ## License
 
