@@ -1289,7 +1289,7 @@
 
   <section class="set" id="posting" aria-labelledby="h-posting">
     <div class="hd"><h2 id="h-posting">What goes out under your name</h2>
-      <p class="desc">What the bot posts without asking you first. Design concerns and approvals always wait for you.</p></div>
+      <p class="desc">What the bot posts without asking you first. Design concerns always wait for you; an approval does too, unless it scores {{$.AutoApproveAt}}/100 or more with nothing to post and "Approve on its own" is on.</p></div>
     {{with index .F "AUTO_POST"}}<div class="srow" data-row data-label="Post on its own">
       <div class="what"><span class="slabel"><span id="l-AUTO_POST">Post on its own</span>{{template "changed" .}}</span>
         <p class="desc">Confirmed findings of these severities are posted without asking. The rest wait for you on the review.</p></div>
@@ -1305,6 +1305,11 @@
         <p class="desc">How sure the verifier must be that a finding is real before it posts on its own.</p></div>
       <div class="ctl"><div class="rangerow"><input type="range" id="s-THRESHOLD" name="THRESHOLD" min="{{rangeMin .Value}}" max="100" step="5" value="{{.Value}}"{{if .Env}} disabled{{end}}>
         <output for="s-THRESHOLD" data-out="THRESHOLD">{{.Value}}%</output></div>{{template "set-note" .}}</div>
+    </div>{{end}}
+    {{with index .F "AUTO_APPROVE"}}<div class="srow" data-row data-label="Approve on its own">
+      <div class="what"><span class="slabel"><span id="l-AUTO_APPROVE">Approve on its own</span>{{template "changed" .}}</span>
+        <p class="desc">Approves a PR without asking, strictly when its review scores at least {{$.AutoApproveAt}}/100 with both risks rated, nothing was posted or is left for you, and every reviewer and check ran. One last look first: the PR must still be open, not a draft, at the commit reviewed. Anything else waits for you.</p></div>
+      <div class="ctl">{{template "switch" .}}{{template "set-note" .}}</div>
     </div>{{end}}
     {{with index .F "APPROVE_TEXT"}}<div class="srow" data-row data-label="Approval message">
       <div class="what"><span class="slabel"><label for="s-APPROVE_TEXT">Approval message</label>{{template "changed" .}}</span>

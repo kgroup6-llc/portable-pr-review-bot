@@ -15,6 +15,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/agents"
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -446,5 +447,17 @@ func TestUsageCredits(t *testing.T) {
 	}
 	if _, page = s.get("/settings"); strings.Contains(page, "keep the usual models for now") {
 		t.Error("with USE_CREDITS off the page still says reviews keep the usual models")
+	}
+}
+
+// The Settings page offers Approve on its own as a switch, on by default, and says the bar it holds to.
+func TestAutoApproveSetting(t *testing.T) {
+	s, _ := newSettingsSite(t)
+	_, page := s.get("/settings")
+	for _, w := range []string{`id="l-AUTO_APPROVE">Approve on its own`, `name="AUTO_APPROVE" value="1" checked`,
+		fmt.Sprintf("at least %d/100", pipeline.AutoApproveAt)} {
+		if !strings.Contains(page, w) {
+			t.Errorf("settings page is missing %q", w)
+		}
 	}
 }

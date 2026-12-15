@@ -624,3 +624,81 @@ func TestFormatGuides(t *testing.T) {
 		t.Errorf("no guides gave %q", got)
 	}
 }
+
+// Approve on its own is strict: only a clean, complete, real review of a ready PR that scores at least AutoApproveAt
+// with both risks rated. Each case breaks exactly one condition of a review that would otherwise pass.
+func TestApprovalCheck(t *testing.T) {
+	clear := store.Review{Approval: 95, PRRisk: 1, ProdRisk: 1}.Clearance() // scored, well above the bar
+	pass := approvalCheck{On: true, Clearance: clear}
+	if !pass.ok() {
+		t.Fatalf("a clean review scoring %d/100 should pass", clear.Score)
+	}
+	unscored := store.Review{Approval: 99, PRRisk: -1, ProdRisk: -1}.Clearance()
+	low := store.Review{Approval: 82, PRRisk: 6, ProdRisk: 6}.Clearance() // 82% confidence, but medium risk: 63/100
+	for name, change := range map[string]func(*approvalCheck){
+		"switch off":              func(a *approvalCheck) { a.On = false },
+		"dry run":                 func(a *approvalCheck) { a.DryRun = true },
+		"draft PR":                func(a *approvalCheck) { a.Draft = true },
+		"a finding was posted":    func(a *approvalCheck) { a.Posted = 1 },
+		"a finding waits for you": func(a *approvalCheck) { a.Pending = 1 },
+		"an earlier one is open":  func(a *approvalCheck) { a.StillOpen = 1 },
+		"a reviewer failed":       func(a *approvalCheck) { a.Failed = 1 },
+		"the verifier failed":     func(a *approvalCheck) { a.VerifierFailed = true },
+		"design review failed":    func(a *approvalCheck) { a.DesignFailed = true },
+		"follow-up check failed":  func(a *approvalCheck) { a.FollowupFailed = true },
+		"risks not scored":        func(a *approvalCheck) { a.Clearance = unscored },
+		"score below the bar":     func(a *approvalCheck) { a.Clearance = low },
+	} {
+		a := pass
+		change(&a)
+		if a.ok() {
+			t.Errorf("%s: approved on its own", name)
+		}
+	}
+	at := pass
+	at.Clearance.Score = AutoApproveAt
+	if !at.ok() {
+		t.Errorf("exactly %d/100 should pass", AutoApproveAt)
+	}
+	at.Clearance.Score = AutoApproveAt - 1
+	if at.ok() {
+		t.Errorf("%d/100 should not pass", AutoApproveAt-1)
+	}
+}
+
+// The last look before approving: an approval goes out only when the PR is still open, not a draft, at the commit
+// the review covered, and a failed post means the review waits for you.
+func TestApproveOnItsOwn(t *testing.T) {
+	d := Deps{Log: t.Logf}
+	r := &store.Review{Repo: "o/r", Number: 1, HeadSHA: "aaa"}
+	for _, c := range []struct {
+		name     string
+		pr       gh.PR
+		getErr   error
+		postErr  error
+		posts    bool
+		approved bool
+	}{
+		{"open at the reviewed commit", gh.PR{State: store.PROpen, HeadSHA: "aaa"}, nil, nil, true, true},
+		{"can't re-read the PR", gh.PR{}, errors.New("502"), nil, false, false},
+		{"merged meanwhile", gh.PR{State: store.PRMerged, HeadSHA: "aaa"}, nil, nil, false, false},
+		{"closed meanwhile", gh.PR{State: store.PRClosed, HeadSHA: "aaa"}, nil, nil, false, false},
+		{"turned into a draft", gh.PR{State: store.PRDraft, HeadSHA: "aaa", Draft: true}, nil, nil, false, false},
+		{"new commits since", gh.PR{State: store.PROpen, HeadSHA: "bbb"}, nil, nil, false, false},
+		{"the approval fails to post", gh.PR{State: store.PROpen, HeadSHA: "aaa"}, nil, errors.New("422"), true, false},
+	} {
+		posted := false
+		get := func(string, int) (gh.PR, error) { return c.pr, c.getErr }
+		post := func() error { posted = true; return c.postErr }
+		got := approveOnItsOwn(d, r, get, post, 91, "o/r#1")
+		if posted != c.posts {
+			t.Errorf("%s: posted = %v, want %v", c.name, posted, c.posts)
+		}
+		if (got != "") != c.approved {
+			t.Errorf("%s: decision %q, approved want %v", c.name, got, c.approved)
+		}
+		if c.approved && !strings.Contains(got, "approved by the bot") {
+			t.Errorf("%s: decision %q should read as an approval", c.name, got)
+		}
+	}
+}

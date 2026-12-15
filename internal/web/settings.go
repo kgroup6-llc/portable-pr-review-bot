@@ -22,32 +22,33 @@ import (
 // settingsPage is /settings: config.env's settings, the reviewers and prompts, and the account they all act as.
 // The settings form works without script; settings.js adds the unsaved-changes bar and the live previews.
 type settingsPage struct {
-	Token      string
-	Msg, At    string             // what the last save did, and the section it is about ("" = the top)
-	Err        string             // why the form wasn't saved; the page shows what was sent, to fix and save again
-	File       string             // config.env, with ~ for the home directory
-	F          map[string]setting // by name: ORG, THRESHOLD, …
-	Polls      []choice           // Check GitHub every
-	Parallel   []choice           // Reviews at a time
-	Sevs       []choice           // Post on its own
-	HighOn     bool               // high findings post on their own already, so it needs no confirmation
-	Account    accountView
-	Reviewers  []reviewerRow
-	Adding     reviewerRow // the drawer that adds a reviewer
-	Prompts    []promptRow
-	Context    string // context.md
-	KitErr     string // the reviewers or prompts couldn't be read: the files to fix are named here
-	Open       string // a drawer to show open: one whose save failed
-	OpenErr    string // why it failed
-	Usage      int    // % of the fuller of the plan's limits now (-1: not known yet)
-	Mark       int    // where the bar marks it
-	Credits    string // usage credits as the last reading saw them: on (with room), off (off or used up), "" (not known)
-	Covered    bool   // usage credits are on and USE_CREDITS uses them: reviews keep the usual models
-	Zones      zones  // the bar of which models reviews use as the plan fills
-	LabelsAuto string // the labels column's heading when LABELS_TITLE is empty
-	Moved      string // where a saved ADDR moves the page once the bot restarts ("": it is where it is)
-	Restart    string // the command that restarts the bot on this computer ("" = unknown)
-	Files      []fileRow
+	Token         string
+	Msg, At       string             // what the last save did, and the section it is about ("" = the top)
+	Err           string             // why the form wasn't saved; the page shows what was sent, to fix and save again
+	File          string             // config.env, with ~ for the home directory
+	F             map[string]setting // by name: ORG, THRESHOLD, …
+	Polls         []choice           // Check GitHub every
+	Parallel      []choice           // Reviews at a time
+	Sevs          []choice           // Post on its own
+	HighOn        bool               // high findings post on their own already, so it needs no confirmation
+	AutoApproveAt int                // the fixed score Approve on its own needs
+	Account       accountView
+	Reviewers     []reviewerRow
+	Adding        reviewerRow // the drawer that adds a reviewer
+	Prompts       []promptRow
+	Context       string // context.md
+	KitErr        string // the reviewers or prompts couldn't be read: the files to fix are named here
+	Open          string // a drawer to show open: one whose save failed
+	OpenErr       string // why it failed
+	Usage         int    // % of the fuller of the plan's limits now (-1: not known yet)
+	Mark          int    // where the bar marks it
+	Credits       string // usage credits as the last reading saw them: on (with room), off (off or used up), "" (not known)
+	Covered       bool   // usage credits are on and USE_CREDITS uses them: reviews keep the usual models
+	Zones         zones  // the bar of which models reviews use as the plan fills
+	LabelsAuto    string // the labels column's heading when LABELS_TITLE is empty
+	Moved         string // where a saved ADDR moves the page once the bot restarts ("": it is where it is)
+	Restart       string // the command that restarts the bot on this computer ("" = unknown)
+	Files         []fileRow
 }
 
 // setting is one config.env setting as the page shows it.
@@ -101,7 +102,7 @@ type fileRow struct{ Name, Path, Full string }
 var editable = []struct{ name, label string }{
 	{"AUTO_REVIEW", "Review on its own"}, {"ORG", "Organisations"}, {"SKIP_DRAFTS", "Skip draft PRs"}, {"MAX_AGE_DAYS", "Leave quiet PRs alone after"},
 	{"POLL_SECONDS", "Check GitHub every"}, {"PARALLEL", "Reviews at a time"}, {"AUTO_POST", "Post on its own"},
-	{"THRESHOLD", "Certainty needed"}, {"APPROVE_TEXT", "Approval message"}, {"WATERMARK", "Signature"},
+	{"THRESHOLD", "Certainty needed"}, {"AUTO_APPROVE", "Approve on its own"}, {"APPROVE_TEXT", "Approval message"}, {"WATERMARK", "Signature"},
 	{"USE_CREDITS", "Use usage credits"}, {"SAVE_AT", "Cheaper models from"}, {"MIN_AT", "Cheapest from"}, {"AGENT_TIMEOUT_MINUTES", "Time limit per reviewer"},
 	{"SHOW_LABELS", "PR labels to show"}, {"LABELS_TITLE", "Column heading"}, {"ADDR", "Address"}, {"UPDATE_CHECK", "Look for new releases"},
 }
@@ -109,7 +110,7 @@ var editable = []struct{ name, label string }{
 // shownDefault says each default in words, as the page writes it under the setting.
 var shownDefault = map[string]string{
 	"AUTO_REVIEW": "on", "ORG": "any org", "SKIP_DRAFTS": "on", "MAX_AGE_DAYS": "14 days", "POLL_SECONDS": "2 min", "PARALLEL": "2",
-	"AUTO_POST": "low and medium", "THRESHOLD": "80%", "APPROVE_TEXT": "LGTM :+1:", "WATERMARK": "🤖 personal-review-bot",
+	"AUTO_POST": "low and medium", "THRESHOLD": "80%", "AUTO_APPROVE": "on", "APPROVE_TEXT": "LGTM :+1:", "WATERMARK": "🤖 personal-review-bot",
 	"USE_CREDITS": "off", "SAVE_AT": "50%", "MIN_AT": "70%", "AGENT_TIMEOUT_MINUTES": "20 minutes", "SHOW_LABELS": "risk/, auto-risk/",
 	"LABELS_TITLE": "named after the labels", "ADDR": "127.0.0.1:12346", "UPDATE_CHECK": "on", "UPDATE_REPO": "badam1/personal-review-bot",
 }
@@ -159,7 +160,7 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, p settingsPag
 // settingsPage builds the page for the settings in values: the saved ones, or a form that wasn't saved.
 func (s *server) settingsPage(ctx context.Context, saved config.Config, values map[string]string) settingsPage {
 	p := settingsPage{Token: s.token, File: tilde(saved.File()), F: map[string]setting{}, Usage: -1,
-		Restart: restartCommand(), HighOn: slices.Contains(saved.AutoPost, "high")}
+		Restart: restartCommand(), HighOn: slices.Contains(saved.AutoPost, "high"), AutoApproveAt: pipeline.AutoApproveAt}
 	for name, def := range config.Defaults {
 		p.F[name] = setting{Key: name, Name: "PERSONAL_REVIEW_BOT_" + name, Value: values[name], Default: def, Shown: shownDefault[name],
 			Env: config.FromEnv(name), Changed: values[name] != def}

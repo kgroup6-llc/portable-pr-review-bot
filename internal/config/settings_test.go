@@ -105,7 +105,7 @@ func TestSaveCreates(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	ok := map[string]string{"ORG": "acme-corp", "POLL_SECONDS": "300", "THRESHOLD": "85", "AUTO_POST": "low,high",
-		"APPROVE_TEXT": "", "WATERMARK": "🤖 bot", "ADDR": "127.0.0.1:8080", "PARALLEL": "4", "AUTO_REVIEW": "0", "USE_CREDITS": "1", "SAVE_AT": "0",
+		"APPROVE_TEXT": "", "WATERMARK": "🤖 bot", "ADDR": "127.0.0.1:8080", "PARALLEL": "4", "AUTO_REVIEW": "0", "AUTO_APPROVE": "0", "USE_CREDITS": "1", "SAVE_AT": "0",
 		"MIN_AT": "100", "MAX_AGE_DAYS": "0", "SKIP_DRAFTS": "0", "UPDATE_CHECK": "1", "SHOW_LABELS": "risk/, size/",
 		"AGENT_TIMEOUT_MINUTES": "30"}
 	for name, v := range ok {
@@ -115,7 +115,7 @@ func TestCheck(t *testing.T) {
 	}
 	bad := [][2]string{{"ORG", "acme/x"}, {"ORG", "-acme"}, {"POLL_SECONDS", "5"}, {"THRESHOLD", "101"},
 		{"AUTO_POST", "low,urgent"}, {"WATERMARK", " "}, {"WATERMARK", "<b>bot</b>"}, {"ADDR", "0.0.0.0:12346"},
-		{"ADDR", "127.0.0.1:80"}, {"ADDR", "localhost"}, {"PARALLEL", "0"}, {"AUTO_REVIEW", "off"}, {"USE_CREDITS", "yes"}, {"HOLD_AT", "70"}, {"SKIP_DRAFTS", "yes"},
+		{"ADDR", "127.0.0.1:80"}, {"ADDR", "localhost"}, {"PARALLEL", "0"}, {"AUTO_REVIEW", "off"}, {"AUTO_APPROVE", "on"}, {"USE_CREDITS", "yes"}, {"HOLD_AT", "70"}, {"SKIP_DRAFTS", "yes"},
 		{"APPROVE_TEXT", "a\nb"}, {"APPROVE_TEXT", strings.Repeat("a", 201)}, {"UPDATE_REPO", "me/fork"},
 		{"STATE_DIR", "/tmp"}}
 	for _, b := range bad {
@@ -163,5 +163,22 @@ func TestLabelsColumn(t *testing.T) {
 	}
 	if Check("LABELS_TITLE", strings.Repeat("x", 31)) == nil || Check("LABELS_TITLE", "") != nil {
 		t.Error("LABELS_TITLE takes up to 30 characters, or none")
+	}
+}
+
+// Approve on its own is on unless config.env switches it off.
+func TestAutoApproveDefault(t *testing.T) {
+	if Defaults["AUTO_APPROVE"] != "1" {
+		t.Errorf("AUTO_APPROVE default = %q, want on", Defaults["AUTO_APPROVE"])
+	}
+	dir := t.TempDir()
+	if c := LoadFrom(dir); !c.AutoApprove {
+		t.Error("with no config.env it should approve on its own")
+	}
+	if err := Save(dir, map[string]string{"AUTO_APPROVE": "0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := LoadFrom(dir); c.AutoApprove {
+		t.Error("AUTO_APPROVE=0 should switch it off")
 	}
 }
