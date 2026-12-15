@@ -118,6 +118,7 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `PARALLEL` | `2`: reviews at a time |
 | `AGENT_TIMEOUT_MINUTES` | `20`: how long one reviewer may run |
 | `AUTO_REVIEW` | `1`: review new requests on its own; `0` lists them on the page, with size and labels, until you start them |
+| `AUTO_APPROVE` | `1`: approve a PR on its own, strictly when its review scores at least 80/100 (both risks rated), nothing was posted or is left for you, and every reviewer and check ran; re-checked open and unchanged right before approving. `0`: approvals always wait for you |
 | `SKIP_DRAFTS` | `1`: leave draft PRs until they're ready |
 | `MAX_AGE_DAYS` | `14`: skip PRs with no activity for this long, until there is some; `0` never skips |
 | `ADDR` | `127.0.0.1:12346`: where the page is served, on this computer only |

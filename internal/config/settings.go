@@ -23,6 +23,7 @@ import (
 var Defaults = map[string]string{
 	"ORG":                   "",
 	"AUTO_REVIEW":           "1",
+	"AUTO_APPROVE":          "1",
 	"POLL_SECONDS":          "120",
 	"THRESHOLD":             "80",
 	"AUTO_POST":             "low,medium",
@@ -53,6 +54,7 @@ func (c Config) Values() map[string]string {
 	return map[string]string{
 		"ORG":                   strings.Join(c.Orgs, ","),
 		"AUTO_REVIEW":           flag(c.AutoReview),
+		"AUTO_APPROVE":          flag(c.AutoApprove),
 		"POLL_SECONDS":          strconv.Itoa(int(c.PollInterval / time.Second)),
 		"THRESHOLD":             strconv.Itoa(c.Threshold),
 		"AUTO_POST":             strings.Join(c.AutoPost, ","),
@@ -140,7 +142,7 @@ func Check(name, value string) error {
 		return number(0, 100)
 	case "MAX_AGE_DAYS":
 		return number(0, 365)
-	case "AUTO_REVIEW", "SKIP_DRAFTS", "UPDATE_CHECK", "USE_CREDITS":
+	case "AUTO_REVIEW", "AUTO_APPROVE", "SKIP_DRAFTS", "UPDATE_CHECK", "USE_CREDITS":
 		if !slices.Contains(onOff, value) {
 			return errors.New("must be 1 or 0")
 		}

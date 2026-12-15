@@ -134,6 +134,52 @@ func holds(source string, auto bool) bool {
 	return !auto && source != "manual"
 }
 
+// AutoApproveAt is the SCORE/100 (store.Clearance) a review must reach for the bot to approve it on its own. It is
+// fixed on purpose: the setting is only an on/off switch, so the bar can't be lowered by accident.
+const AutoApproveAt = 80
+
+// approvalCheck is what decides whether a review may be approved without you.
+type approvalCheck struct {
+	On, DryRun, Draft                            bool // the AUTO_APPROVE switch; a dry run; a draft PR
+	Posted, Pending, StillOpen, Failed           int  // findings posted now, findings and design concerns left for you, earlier ones still open, reviewers that failed
+	VerifierFailed, DesignFailed, FollowupFailed bool
+	Clearance                                    store.Clearance
+}
+
+// ok reports whether the review is clean enough to approve on its own, strictly: the switch is on, nothing was posted
+// and nothing is left for you, every reviewer, the verifier and the design and follow-up checks ran, both risks are
+// scored and the score is at least AutoApproveAt, and it is a real run on a ready PR. Anything short of that waits for
+// you, as it always has.
+func (a approvalCheck) ok() bool {
+	return a.On && !a.DryRun && !a.Draft &&
+		a.Posted == 0 && a.Pending == 0 && a.StillOpen == 0 && a.Failed == 0 &&
+		!a.VerifierFailed && !a.DesignFailed && !a.FollowupFailed &&
+		a.Clearance.Scored && a.Clearance.Score >= AutoApproveAt
+}
+
+// approveOnItsOwn approves a review that passed approvalCheck, after one last look that the PR is still open, not a
+// draft, and at the commit it reviewed. It returns the decision to record, or "" when it didn't approve: then the
+// review waits for you, exactly as it would have without the switch.
+func approveOnItsOwn(d Deps, r *store.Review, getPR func(string, int) (gh.PR, error), post func() error, score int, tag string) string {
+	pr, err := getPR(r.Repo, r.Number)
+	switch {
+	case err != nil:
+		d.Log("%s: not approving on its own, couldn't re-read the PR: %v", tag, err)
+		return ""
+	case PRStatus(pr).Over(), pr.Draft:
+		d.Log("%s: not approving on its own: the PR is %s now", tag, cmp.Or(pr.State, "a draft"))
+		return ""
+	case pr.HeadSHA != r.HeadSHA:
+		d.Log("%s: not approving on its own: the PR moved to %.7s since the review", tag, pr.HeadSHA)
+		return ""
+	}
+	if err := post(); err != nil {
+		d.Log("%s: approving on its own failed, it waits for you: %v", tag, err)
+		return ""
+	}
+	return fmt.Sprintf("approved by the bot: score %d/100, nothing to post", score)
+}
+
 // Current returns d with the settings as they are now. The Settings page can change them while the daemon runs, so
 // each review, poll and page starts from Current rather than from the settings it was started with.
 func (d Deps) Current() Deps {
@@ -566,6 +612,7 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	ver, run, err := kit.Verify(ctx, plan.VerifierModel, in, cands, strings.Join(accounts, "\n"), d.Cfg.AgentTimeout)
 	_ = d.Store.AddCost(id, run.Cost)
 	saveRun(d, id, agents.VerifierAgent, plan.VerifierModel, len(ver.Verdicts), run, err)
+	verifierFailed := err != nil
 	if halted, err := halt(); halted {
 		return err
 	}
@@ -668,6 +715,24 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 
 	// The durable record, once the outcome is final: it survives the SQLite store (and gives the idempotency check
 	// above its answer on a later run). A no-op unless a data store is configured.
+	// Approve on its own, strictly: only a clean review (nothing posted, nothing left for you, nothing failed) that
+	// scores at least AutoApproveAt. Anything else, or any doubt at the last moment, waits for you as before.
+	if needsYou {
+		check := approvalCheck{On: d.Cfg.AutoApprove, DryRun: r.DryRun, Draft: pr.Draft, Posted: len(auto),
+			Pending: len(pending), StillOpen: stillOpen, Failed: len(failed), VerifierFailed: verifierFailed,
+			DesignFailed: designFailed, FollowupFailed: followupFailed}
+		if scored, err := d.Store.Get(id); err == nil {
+			check.Clearance = scored.Clearance()
+		}
+		if check.ok() {
+			stage("approving: score %d/100, nothing to post", check.Clearance.Score)
+			post := func() error { _, err := Post(d, r, "APPROVE", nil, nil); return err }
+			if approved := approveOnItsOwn(d, r, ghc.GetPR, post, check.Clearance.Score, tag); approved != "" {
+				decision, needsYou = approved, false
+			}
+		}
+	}
+
 	recordOutcome(d, id, decision)
 
 	if needsYou {
