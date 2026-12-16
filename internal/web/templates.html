@@ -695,6 +695,9 @@
   .zt { fill: var(--sub); font: 600 11px Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
   #zone-labels span { position: absolute; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--sub); white-space: nowrap; }
   #zone-labels .k-cluster, #zone-labels .k-vpc { color: rgba(168,240,255,.85); }
+  #zone-labels .nlabel { transform: translateX(-50%); padding: 2px 7px; border-radius: 6px; background: rgba(5,8,12,.82); border: 1px solid rgba(94,230,255,.25);
+                         font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); }
+  .stage:not([data-lod="0"]) #zone-labels .nlabel { display: none; } /* zoomed in, the boxes carry their own names */
   .edge { fill: none; stroke: rgba(94,230,255,.32); stroke-width: 1.2; vector-effect: non-scaling-stroke; transition: stroke .2s, opacity .2s; }
   .edge.near { stroke: var(--accent); stroke-width: 1.6; }
   .stage.has-pins .edge:not(.near) { opacity: .5; }

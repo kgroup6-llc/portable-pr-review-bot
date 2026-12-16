@@ -40,13 +40,20 @@
   }
   // place puts what keeps its size at every zoom: the zone names and the pins.
   function place() {
-    for (const l of $$("span", labels)) {
+    for (const l of $$("span:not(.nlabel)", labels)) {
       const el = area(l.dataset.id);
       if (!el) continue;
       const z = box(el);
       l.hidden = z.w * v.k < l.textContent.length * 7 + 24;
       l.style.left = z.x * v.k + v.x + 10 + "px";
       l.style.top = z.y * v.k + v.y + 6 + "px";
+    }
+    for (const l of $$(".nlabel", labels)) {
+      const el = area(l.dataset.id);
+      if (!el) continue;
+      const b = box(el);
+      l.style.left = (b.x + b.w / 2) * v.k + v.x + "px";
+      l.style.top = (b.y + b.h) * v.k + v.y + 3 + "px";
     }
     for (const p of $$(".pin", pins)) {
       const el = area(p.dataset.area);
@@ -64,6 +71,17 @@
     return { k, x: r.width / 2 - (b.x + b.w / 2) * k, y: r.height / 2 - (b.y + b.h / 2) * k };
   }
   const fit = () => target(all, 1.2, 24);
+  // start is the first view: the zones around this level's pins, so their names are readable on a large map, or the
+  // whole map when nothing has a pin. Fit (the button, or 0) still shows everything.
+  function start() {
+    const around = [...new Set($$(".pin", pins).map((p) => p.dataset.area))].map((id) => {
+      const el = area(id);
+      if (!el) return null;
+      const zone = el.matches(".node") && area(el.dataset.zone);
+      return box(zone || el);
+    }).filter(Boolean);
+    return around.length ? target(union(around), 1, 40) : fit();
+  }
   function fly(to) {
     cancelAnimationFrame(raf);
     if (calm.matches || document.hidden) { v = to; apply(); return; }
@@ -99,6 +117,16 @@
       p.setAttribute("aria-label", `Open ${title}`);
       return p;
     })));
+    for (const l of $$(".nlabel", labels)) l.remove();
+    for (const id of new Set($$(".pin", pins).map((p) => p.dataset.area))) {
+      const el = area(id);
+      if (!el || !el.matches(".node")) continue;
+      const l = document.createElement("span");
+      l.className = "nlabel";
+      l.dataset.id = id;
+      l.textContent = $("text", el)?.textContent || id;
+      labels.append(l);
+    }
     paint();
   }
   // paint lights what the pins touch, and what the open or hovered PR touches.
@@ -183,9 +211,9 @@
   if (list) new MutationObserver(() => { if (openNow() !== sel) paint(); })
     .observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] });
   // The side panel opening or closing changes the canvas's width without a window resize: refit until you move it.
-  new ResizeObserver(() => { if (!moved) v = fit(); apply(); }).observe(stage);
+  new ResizeObserver(() => { if (!moved) v = start(); apply(); }).observe(stage);
 
-  v = fit();
-  apply();
   renderPins();
+  v = start();
+  apply();
 })();
