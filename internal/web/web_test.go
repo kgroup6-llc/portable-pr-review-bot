@@ -199,7 +199,7 @@ func TestIndex(t *testing.T) {
 	s.index(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	page := rec.Body.String()
 	for _, want := range []string{`href="/stats"`, "80% certainty or more and of low or medium severity post on their own",
-		"findings of high severity, design concerns and every approval wait", "Needs you", ">Recent</h2>", "Nothing waiting for you."} {
+		"findings of high severity, design concerns and every approval wait", "Needs you", ">Handled today<", "Nothing waiting for you."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("index is missing %q", want)
 		}

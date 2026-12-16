@@ -273,6 +273,9 @@ type wrongData struct {
 func wrongForm(f findingView, token string) wrongData { return wrongData{f, token} }
 
 type historyPage struct {
+	Panel               *panelView // the review opened beside the list (?open=id)
+	OpenID              int64      // its id, to mark its row
+	Base                string     // this page of the list, with no review open
 	F                   store.HistoryFilter
 	PRStates            []string // the PR filter's choices
 	Reviews, Ignored    []store.Review
@@ -319,6 +322,22 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Page < p.Pages {
 		p.Older = link(p.Page + 1)
+	}
+	p.Base = link(p.Page)
+	if id, err := strconv.ParseInt(q.Get("open"), 10, 64); err == nil {
+		ids := make([]int64, len(p.Reviews))
+		for i, rev := range p.Reviews {
+			ids[i] = rev.ID
+		}
+		self := withParam(p.Base, "open", strconv.FormatInt(id, 10))
+		p.Panel = s.panel(id, panelCtx{Base: p.Base, IDs: ids, Then: self, Confirm: q.Get("confirm") == "1"})
+		if p.Panel != nil {
+			p.OpenID = id
+		}
+	}
+	if q.Get("frag") == "panel" {
+		s.renderPanel(w, p.Panel)
+		return
 	}
 	s.render(w, "history", p)
 }
@@ -434,16 +453,18 @@ func (s *server) markWrong(w http.ResponseWriter, r *http.Request) {
 	}
 	wrong := r.FormValue("wrong") == "1"
 	if err := s.d.Store.SetWrong(id, wrong); err != nil {
-		http.Redirect(w, r, back+"?msg="+url.QueryEscape("Not changed: "+err.Error()), http.StatusSeeOther)
+		http.Redirect(w, r, withMsg(back, "Not changed: "+err.Error()), http.StatusSeeOther)
 		return
 	}
 	s.d.Log("finding %d: marked wrong = %v", id, wrong)
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// localPath keeps a form's "back" address on this site, so a crafted form can't redirect anywhere else.
+// localPath keeps a form's "back" address on this site, so a crafted form can't redirect anywhere else. Browsers drop
+// tabs and newlines from an address and read a backslash as a slash, so "/\t/evil" or "/x/..\\/evil" would leave the
+// site too: any control character or backslash sends the fallback instead.
 func localPath(p, fallback string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, `/\`) {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f || c == '\\' }) {
 		return fallback
 	}
 	return p

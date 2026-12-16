@@ -99,7 +99,9 @@
     const gone = rows.some((row) => !ids.has(row.dataset.id));
     const added = watchAll && active.some((a) => !rows.some((row) => row.dataset.id === String(a.id)));
     if (gone || added) {
-      location.reload();
+      // A reload would lose what you have ticked in the side panel: hud.js offers it instead.
+      if (document.querySelector("[data-keep]")) document.dispatchEvent(new Event("prb:stale"));
+      else location.reload();
       return;
     }
     showPill(active);

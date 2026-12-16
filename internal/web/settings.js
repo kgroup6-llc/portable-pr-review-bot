@@ -119,26 +119,35 @@
   });
   focusDrawer();
 
-  // The section list marks the section you're reading: the last one whose top has gone under the bar, or the last
-  // one of all once the page can't scroll further.
+  // One section at a time: the list on the left opens a section and the rest step aside (they still save with the
+  // form). An editor (#rv-…, #pr-…) opens over its own section. A save the page refused shows every section, so
+  // nothing it marked is out of sight. Without JavaScript every section shows, one under another.
   const links = [...document.querySelectorAll(".set-nav a")];
   const sections = links.map((a) => document.getElementById(a.hash.slice(1))).filter(Boolean);
-  let queued = false;
-  const mark = () => {
-    queued = false;
-    let current = sections[0];
-    // a link to a section leaves its top 140px down (scroll-padding-top), so that counts as reached
-    sections.forEach((s) => { if (s.getBoundingClientRect().top <= 160) current = s; });
-    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) current = sections.at(-1);
-    links.forEach((a) => a.setAttribute("aria-current", String(a.hash === "#" + current?.id)));
+  const owner = (hash) => {
+    const id = decodeURIComponent(hash.slice(1));
+    if (sections.some((s) => s.id === id)) return id;
+    if (id.startsWith("rv-")) return "reviewers";
+    if (id.startsWith("pr-")) return "prompts";
+    return document.getElementById(id)?.closest("section.set")?.id ?? "";
   };
-  window.addEventListener("scroll", () => {
-    if (!queued) {
-      queued = true;
-      requestAnimationFrame(mark);
-    }
-  }, { passive: true });
-  mark();
+  const show = (id) => {
+    if (!sections.some((s) => s.id === id)) id = sections[0]?.id;
+    sections.forEach((s) => { s.hidden = s.id !== id; });
+    links.forEach((a) => a.setAttribute("aria-current", String(a.hash === "#" + id)));
+  };
+  if (unsaved) {
+    links.forEach((a) => a.setAttribute("aria-current", "false"));
+  } else {
+    links.forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      show(a.hash.slice(1));
+      history.replaceState(null, "", a.hash);
+      window.scrollTo({ top: 0 });
+    }));
+    window.addEventListener("hashchange", () => { const id = owner(location.hash); if (id) show(id); });
+    show(owner(location.hash));
+  }
 
   update();
 })();

@@ -3,578 +3,677 @@
 <title>{{.Title}}</title>
 <link rel="icon" href="/favicon.png" sizes="32x32" type="image/png"><link rel="icon" href="/icon.svg" type="image/svg+xml">{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}; url=?">{{end}}
 <style>
-  /* self-hosted fonts (served from this origin; CSP font-src 'self') */
+  /* self-hosted font (served from this origin; CSP font-src 'self'); code and numbers use the system's monospace */
   @font-face { font-family:"Inter"; src:url(/fonts/Inter.woff2) format("woff2"); font-weight:100 900; font-style:normal; font-display:swap; }
-  @font-face { font-family:"Archivo"; src:url(/fonts/Archivo.woff2) format("woff2"); font-weight:100 900; font-style:normal; font-display:swap; }
-  @font-face { font-family:"Space Mono"; src:url(/fonts/SpaceMono-400.woff2) format("woff2"); font-weight:400; font-style:normal; font-display:swap; }
-  @font-face { font-family:"Space Mono"; src:url(/fonts/SpaceMono-700.woff2) format("woff2"); font-weight:700; font-style:normal; font-display:swap; }
-  /* Agent-K dispatch chassis */
-  :root { --base:#0d0f14; --mantle:#13161d; --crust:#0a0c11; --s0:#20242e; --s1:#2a2e38; --s2:#393f4d; --text:#e9e5d8;
-          --sub:#9aa0ac; --dim:#6a7280; --blue:#8da2ff; --lav:#aab6ff; --green:#58bd81; --red:#ee8375; --peach:#d6a84e;
-          --yellow:#e6bd6c; --mauve:#8da2ff;
-          --mono:"Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-          --display:"Archivo", system-ui, "Segoe UI", sans-serif;
-          --sans:"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The control panel: one dark ground with a deep-space background behind glass panels. Text comes in three
+     brightnesses (--text for what you act on, --t2 for content, --sub and --dim for what you can skip), all at least
+     4.5:1 on the panels; one cyan accent marks what is live or clear, amber what needs you, red what failed. */
+  :root { --base:#05080c; --crust:#03060a; --mantle:rgba(10,15,22,.74); --glass:rgba(8,12,18,.62);
+          --s0:rgba(255,255,255,.06); --s1:rgba(255,255,255,.11); --s2:rgba(255,255,255,.2);
+          --text:#f2f8fc; --t2:#b9c7d2; --sub:#8593a0; --dim:#6f7d8a;
+          --accent:#5ee6ff; --blue:#5ee6ff; --lav:#a8f0ff; --green:#5fd8a3; --red:#ff5d6c; --peach:#ffb547; --yellow:#ffb547;
+          --mauve:#b9a2ff;
+          --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+          --sans:"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --display: var(--sans);
           color-scheme: dark; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--base); color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  html { background: var(--base); }
+  body { margin: 0; background: var(--base); color: var(--text); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
   /* The page fills the window and its main part takes the room left, so the footer stays at the bottom of a short page */
   body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-  a { color: var(--blue); text-decoration: none; } a:hover { color: var(--lav); text-decoration: underline; }
-  h1, h2, h3 { margin: 0; font-family: var(--display); } p { margin: 0; }
-  .ttl, a.ttl { font-family: var(--display); }
+  body > :where(:not(.space)) { position: relative; z-index: 1; }
+  a { color: var(--accent); text-decoration: none; } a:hover { color: var(--lav); text-decoration: underline; }
+  a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+  h1, h2, h3 { margin: 0; font-family: var(--sans); } p { margin: 0; }
   .mono { font-family: var(--mono); } .sub { color: var(--sub); } .grow { flex: 1 1 0; }
   .fine { font-size: 12px; color: var(--sub); }
 
+  /* Deep space, behind everything (space.js draws the stars and moves the layers; Settings › This page picks it) */
+  .space { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .space .layer { position: absolute; inset: 0; will-change: transform; }
+  .space .blob { position: absolute; border-radius: 50%; will-change: transform; animation: 70s ease-in-out infinite alternate; }
+  .space .b1 { width: 980px; height: 980px; left: -260px; top: -380px; animation-name: prbB1; background: radial-gradient(closest-side, rgba(94,230,255,.10), transparent); }
+  .space .b2 { width: 860px; height: 860px; right: -300px; top: 120px; animation-name: prbB2; animation-duration: 90s; background: radial-gradient(closest-side, rgba(122,92,255,.08), transparent); }
+  .space .b3 { width: 760px; height: 760px; left: 28%; bottom: -360px; animation-name: prbB3; animation-duration: 110s; background: radial-gradient(closest-side, rgba(94,230,255,.05), transparent); }
+  @keyframes prbB1 { to { transform: translate3d(220px,140px,0) scale(1.12); } }
+  @keyframes prbB2 { to { transform: translate3d(-180px,-90px,0) scale(.9); } }
+  @keyframes prbB3 { to { transform: translate3d(-140px,-160px,0) scale(1.18); } }
+  .space canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .space .orbit { position: absolute; top: -190px; right: -150px; width: 660px; height: 660px; perspective: 900px; }
+  .space .ring { position: absolute; border-radius: 50%; animation: prbOrbit 140s linear infinite; border: 1px solid rgba(94,230,255,.18); }
+  .space .ring2 { inset: 80px; animation-duration: 95s; animation-direction: reverse; border-style: dashed; border-color: rgba(94,230,255,.14); }
+  .space .ring1 { inset: 0; } .space .ring3 { inset: 170px; animation-duration: 60s; border-color: rgba(94,230,255,.1); }
+  .space .moon { position: absolute; top: -3px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  @keyframes prbOrbit { from { transform: rotateX(74deg) rotateY(-14deg) rotateZ(0deg); } to { transform: rotateX(74deg) rotateY(-14deg) rotateZ(360deg); } }
+  .space .floor { position: absolute; left: -50%; right: -50%; top: 42vh; bottom: 0; overflow: hidden; perspective: 300px; perspective-origin: 50% 0;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 38%, #000 80%, rgba(0,0,0,.55) 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 38%, #000 80%, rgba(0,0,0,.55) 100%); }
+  .space .plane { position: absolute; left: 0; right: 0; bottom: 0; height: 3200px; transform-origin: 50% 100%; background-size: 64px 64px; background-position: 50% 100%;
+    background-image: linear-gradient(rgba(94,230,255,.3) 1px, transparent 1px), linear-gradient(90deg, rgba(94,230,255,.3) 1px, transparent 1px);
+    animation: prbFloor 5s linear infinite; will-change: transform; }
+  @keyframes prbFloor { from { transform: rotateX(86deg) translate3d(0,0,0); } to { transform: rotateX(86deg) translate3d(0,64px,0); } }
+  .space .horizon { position: absolute; left: 0; right: 0; top: 42vh; height: 1px; background: linear-gradient(90deg, transparent, rgba(94,230,255,.45) 30%, rgba(94,230,255,.45) 70%, transparent);
+    box-shadow: 0 0 22px 2px rgba(94,230,255,.22); }
+  .space .hglow { position: absolute; left: 0; right: 0; top: calc(42vh - 140px); height: 140px; background: radial-gradient(ellipse 50% 100% at 50% 100%, rgba(94,230,255,.08), transparent); }
+  html[data-bg="stars"] .space .orbit, html[data-bg="stars"] .space .floor, html[data-bg="stars"] .space .horizon, html[data-bg="stars"] .space .hglow { display: none; }
+  html[data-bg="flat"] .space > * { display: none; }
+  html[data-bg="flat"] .space { background-image: linear-gradient(rgba(94,230,255,.03) 1px, transparent 1px), linear-gradient(90deg, rgba(94,230,255,.03) 1px, transparent 1px); background-size: 64px 64px; }
+  html[data-still] .space * { animation-play-state: paused !important; }
+  @media (prefers-reduced-motion: reduce) { .space * { animation-play-state: paused !important; } }
+
   /* The bar on every page */
-  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 10px 32px; background: var(--mantle); border-bottom: 1px solid var(--s0); }
-  /* The bar stays at the top of the window: transparent while you're at the top of the page, a compact frosted bar
-     with a shadow once you scroll (bar.js sets .stuck). On narrow screens it wraps into rows, so there it scrolls away. */
-  .top { position: sticky; top: 0; z-index: 20; background-color: transparent; border-bottom-color: transparent;
-         transition: background-color .3s ease, border-color .3s ease, box-shadow .3s ease, padding .3s ease,
-                     -webkit-backdrop-filter .3s ease, backdrop-filter .3s ease; }
-  .top.stuck { padding-top: 6px; padding-bottom: 6px; background-color: rgba(24, 24, 37, .8); border-bottom-color: var(--s0);
-               box-shadow: 0 10px 30px rgba(0, 0, 0, .35); -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%); }
-  html { scroll-padding-top: 140px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 12px 32px; }
+  /* The bar stays at the top of the window: clear while you're at the top of the page, a frosted bar once you scroll
+     (bar.js sets .stuck). On narrow screens it wraps into rows, so there it scrolls away. */
+  .top { position: sticky; top: 0; z-index: 20; background-color: transparent; border-bottom: 1px solid transparent;
+         transition: background-color .3s ease, border-color .3s ease, box-shadow .3s ease, padding .3s ease, -webkit-backdrop-filter .3s ease, backdrop-filter .3s ease; }
+  .top.stuck { padding-top: 6px; padding-bottom: 6px; background-color: rgba(5,8,12,.78); border-bottom-color: var(--s0);
+               box-shadow: 0 10px 30px rgba(0,0,0,.4); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+  html { scroll-padding-top: 120px; }
   @media (max-width: 900px) { .top { position: static; } html { scroll-padding-top: 0; } }
   @media (prefers-reduced-motion: reduce) { .top { transition: none; } }
-  .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-family: var(--mono); font-weight: 700; font-size: 13px; letter-spacing: .03em; }
+  .brand { display: flex; align-items: center; gap: 10px; min-height: 40px; color: var(--text); font-weight: 600; font-size: 13px; }
   .brand:hover { color: var(--text); text-decoration: none; }
-  .nav { display: flex; gap: 4px; }
-  .nav a { display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 8px; color: var(--sub); font-size: 14px; font-weight: 500; }
+  .nav { display: flex; gap: 2px; }
+  .nav a { display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 999px; color: var(--sub); font-size: 13px; font-weight: 500; }
   .nav a:hover { background: var(--s0); color: var(--text); text-decoration: none; }
-  .nav a[aria-current=page] { background: var(--s0); color: var(--text); font-weight: 600; }
-  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .chip { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--base);
-          border: 1px solid var(--s0); color: var(--text); font-size: 13px; }
+  .nav a[aria-current=page] { background: var(--s0); color: var(--text); box-shadow: inset 0 0 0 1px var(--s1); }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border-radius: 999px; background: rgba(8,12,18,.5);
+          border: 1px solid var(--s0); color: var(--t2); font-size: 12px; white-space: nowrap; }
   a.chip:hover { color: var(--text); text-decoration: none; border-color: var(--s2); }
-  .chip b { font-weight: 600; } .chip.work { border-color: var(--s1); }
-  a.chip.setpill { padding: 0 14px 0 12px; border-color: var(--s1); color: var(--text); font-weight: 600; }
-  a.chip.setpill[aria-current=page] { background: var(--s0); border-color: var(--s2); } .chip .ic { width: 16px; height: 16px; flex: none; }
+  .chip b { font-weight: 600; color: var(--text); } .chip.work { border-color: var(--s1); }
+  a.chip.setpill { color: var(--text); font-weight: 500; }
+  a.chip.setpill[aria-current=page] { background: var(--s0); border-color: var(--s2); } .chip .ic { width: 15px; height: 15px; flex: none; }
   .chip.work .verb { display: inline-block; width: 8.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--dim); }
-  .dot.ok, .dot.watching { background: var(--green); } .dot.bad, .dot.fail { background: var(--red); } .dot.new { background: var(--mauve); }
-  .dot.need, .dot.decide { background: var(--yellow); } .dot.post { background: var(--blue); } .dot.run, .dot.open { background: var(--peach); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dim); }
+  .dot.ok, .dot.watching { background: var(--accent); box-shadow: 0 0 8px var(--accent); } .dot.bad, .dot.fail { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .dot.new { background: var(--mauve); } .dot.need, .dot.decide { background: var(--peach); box-shadow: 0 0 8px var(--peach); }
+  .dot.post { background: var(--t2); } .dot.run, .dot.open { background: var(--accent); } .dot.approve { background: var(--t2); } .dot.design { background: var(--mauve); }
   .dot.skip { background: var(--dim); }
   .usage { display: flex; align-items: center; gap: 6px; }
-  .meter { width: 44px; height: 6px; border-radius: 3px; background: var(--s0); overflow: hidden; }
-  .meter span { display: block; height: 6px; background: var(--blue); }
-  .spin { display: inline-block; width: 1.1em; text-align: center; color: var(--peach); font-weight: 700; }
-  .verb { color: var(--peach); font-weight: 650; }
+  .meter { width: 40px; height: 4px; border-radius: 2px; background: var(--s1); overflow: hidden; }
+  .meter span { display: block; height: 4px; background: var(--accent); }
+  .spin { display: inline-block; width: 1.1em; text-align: center; color: var(--accent); font-weight: 700; }
+  .verb { color: var(--accent); font-weight: 600; }
   @media (prefers-reduced-motion: no-preference) {
     .running[data-status="running"] .verb, .chip.work[data-status="running"] .verb, .vmenu[data-busy] > summary .verb {
-      background: linear-gradient(90deg, var(--peach) 35%, #fde2cf 50%, var(--peach) 65%); background-size: 300% 100%;
+      background: linear-gradient(90deg, var(--accent) 35%, #e6fbff 50%, var(--accent) 65%); background-size: 300% 100%;
       -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.4s linear infinite; }
   }
   @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  /* The bar's two switches: they save one setting each and come back to this page */
+  .hsw { display: inline-flex; }
+  .hswitch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border: 0; background: none; color: var(--t2);
+             font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .hswitch:hover { color: var(--text); } .hswitch:disabled { cursor: not-allowed; opacity: .6; }
+  .hswitch .trk { position: relative; width: 26px; height: 14px; border-radius: 999px; background: var(--s1); flex: none; transition: background .15s; }
+  .hswitch .trk::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--sub); transition: left .15s; }
+  .hswitch[aria-pressed=true] .trk { background: var(--accent); box-shadow: 0 0 10px rgba(94,230,255,.5); }
+  .hswitch[aria-pressed=true] .trk::after { left: 14px; background: var(--base); }
+  .hswitch.yours[aria-pressed=true] .trk { background: var(--peach); box-shadow: 0 0 10px rgba(255,181,71,.45); }
 
   /* The version menu */
   .vmenu { position: relative; }
-  .vmenu > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 999px;
-                     background: var(--s0); border: 1px solid var(--s1); font-size: 13px; cursor: pointer; }
+  .vmenu > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 11px; border-radius: 999px;
+                     background: rgba(8,12,18,.5); border: 1px solid var(--s0); font-size: 12px; color: var(--t2); cursor: pointer; }
+  .vmenu > summary b { color: var(--text); font-weight: 600; }
   .vmenu > summary::-webkit-details-marker { display: none; }
-  .vmenu[open] > summary { background: var(--s1); border-color: var(--s2); }
+  .vmenu[open] > summary { background: var(--s0); border-color: var(--s2); }
   .vmenu .newv { display: flex; align-items: center; gap: 6px; color: var(--mauve); }
   .vmenu .panel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 10; width: 360px; max-width: calc(100vw - 32px);
-                  display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 12px; background: var(--base);
-                  border: 1px solid var(--s1); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); font-size: 14px; }
-  .vmenu .ttl { font-weight: 650; font-size: 15px; } .vmenu .ttl.new { color: var(--mauve); } .vmenu .ttl.ok { color: var(--green); }
+                  display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 14px; background: rgba(8,12,18,.94);
+                  border: 1px solid var(--s1); box-shadow: 0 20px 50px rgba(0,0,0,.6); font-size: 13px;
+                  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  .vmenu .ttl { font-weight: 600; font-size: 14px; } .vmenu .ttl.new { color: var(--mauve); } .vmenu .ttl.ok { color: var(--accent); }
   .vmenu .ttl.bad { color: var(--red); }
-  .vmenu .line { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 13px; }
-  .vmenu ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-  .vmenu .links { display: flex; gap: 16px; font-size: 13px; }
-  .vmenu .bar { height: 6px; border-radius: 3px; background: var(--s0); overflow: hidden; } .vmenu .bar span { display: block; height: 6px; background: var(--peach); }
-  .usteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-  .usteps li { display: flex; align-items: center; gap: 10px; } .usteps li.now { color: var(--peach); font-weight: 600; }
+  .vmenu .line { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 12px; }
+  .vmenu ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--t2); }
+  .vmenu .links { display: flex; gap: 16px; font-size: 12px; }
+  .vmenu .bar { height: 4px; border-radius: 2px; background: var(--s1); overflow: hidden; } .vmenu .bar span { display: block; height: 4px; background: var(--accent); }
+  .usteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .usteps li { display: flex; align-items: center; gap: 10px; color: var(--t2); } .usteps li.now { color: var(--accent); font-weight: 600; }
   .usteps li.todo { color: var(--sub); }
   .usteps .ic { display: none; } .usteps li.done .ic.done, .usteps li.now .ic.now, .usteps li.todo .ic.todo { display: inline-flex; }
   .rule { height: 1px; background: var(--s0); }
 
   /* Pages */
-  main.page { flex: 1 0 auto; width: 100%; max-width: 1120px; margin: 0 auto; padding: 36px 32px 64px; display: flex; flex-direction: column; gap: 40px; }
-  main.page.wide { max-width: 1240px; padding-top: 28px; gap: 24px; }
+  main.page { flex: 1 0 auto; width: 100%; max-width: 1120px; margin: 0 auto; padding: 28px 32px 64px; display: flex; flex-direction: column; gap: 32px; }
+  main.page.wide { max-width: 1280px; padding-top: 20px; gap: 24px; }
+  main.page.cp { max-width: 1480px; padding-top: 12px; gap: 16px; }
   .pagehead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
-  .pagehead .intro { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
-  h1 { font-size: 28px; line-height: 1.2; font-weight: 700; }
-  .lede { color: var(--sub); font-size: 14px; }
-  .spend { display: flex; gap: 16px; padding: 10px 14px; border-radius: 10px; background: var(--mantle); border: 1px solid var(--s0); color: var(--sub); font-size: 13px; }
-  .spend:hover { color: var(--sub); text-decoration: none; border-color: var(--s1); } .spend b { color: var(--text); font-weight: 600; }
+  .pagehead .intro { display: flex; flex-direction: column; gap: 6px; max-width: 680px; }
+  h1 { font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+  .lede { color: var(--sub); font-size: 13px; max-width: 75ch; }
+  .spend { display: flex; gap: 16px; padding: 8px 12px; border-radius: 10px; color: var(--sub); font-size: 12px; }
+  .spend:hover { color: var(--t2); text-decoration: none; } .spend b { color: var(--text); font-weight: 600; font-family: var(--mono); }
   .sect { display: flex; flex-direction: column; gap: 12px; } .sect.tight { gap: 10px; }
-  .sechead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; } .sechead a { font-size: 14px; }
-  .h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--sub); }
-  .count { padding: 1px 8px; border-radius: 999px; background: var(--s0); color: var(--text); font-size: 12px; letter-spacing: 0; text-transform: none; }
-  .count.need, .count.decide { background: var(--yellow); color: var(--base); } .count.ok { color: var(--green); } .count.open { color: var(--peach); }
+  .sechead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; } .sechead a { font-size: 13px; }
+  .h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--t2); }
+  .count { padding: 1px 8px; border-radius: 999px; background: var(--s0); color: var(--text); font-size: 11px; font-weight: 600; font-family: var(--mono); }
+  .count.need, .count.decide { background: rgba(255,181,71,.16); color: var(--peach); } .count.ok { color: var(--accent); } .count.open { color: var(--peach); }
   .count.design { color: var(--mauve); } .count.skip { color: var(--sub); }
-  .card { background: var(--mantle); border: 1px solid var(--s0); border-radius: 12px; padding: 18px 20px; }
+  .card { background: var(--mantle); border: 1px solid var(--s0); border-radius: 14px; padding: 16px 18px; }
   .card.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
   .card.row .main { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  .card.row .main .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .badges .cost { min-width: 0; text-align: left; }
-  .headrow > .btn { align-self: center; }
   .card.row .side { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-  .card.stack { display: flex; flex-direction: column; gap: 14px; }
-  .card.failed { border-color: var(--s1); padding: 16px 20px; }
-  .ttl { color: var(--text); font-weight: 600; } a.ttl:hover { color: var(--text); }
-  .card.row a.ttl, .card.stack .headrow a.ttl { font-size: 16px; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--sub); font-size: 13px; }
-  .meta b { color: var(--text); font-weight: 600; } .pr { color: var(--blue); }
+  .card.stack { display: flex; flex-direction: column; gap: 12px; }
+  .ttl { color: var(--text); font-weight: 600; } a.ttl:hover { color: var(--text); text-decoration: underline; }
+  .card.row a.ttl, .card.stack .headrow a.ttl { font-size: 14px; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--sub); font-size: 12px; }
+  .meta b { color: var(--t2); font-weight: 600; } .pr { color: var(--accent); }
   .err { color: var(--red); }
-  .cost { color: var(--sub); font-size: 13px; min-width: 48px; text-align: right; }
+  .cost { color: var(--sub); font-size: 12px; min-width: 48px; text-align: right; }
   .headrow { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; }
   .headrow .main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--s0); color: var(--text); white-space: nowrap; }
-  .badge.decide, .badge.need { background: var(--yellow); color: var(--base); } .badge.approve, .badge.ok { background: var(--green); color: var(--base); }
-  .badge.open, .badge.run { color: var(--peach); } .badge.design { color: var(--mauve); } .badge.fail { background: var(--red); color: var(--base); }
-  .badge.post { color: var(--blue); } .badge.skip { color: var(--sub); }
-  .tag { padding: 0 8px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 12px; font-weight: 600; }
+  .badge { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--s0); color: var(--t2); white-space: nowrap; }
+  .badge.decide, .badge.need { background: rgba(255,181,71,.16); color: var(--peach); } .badge.approve, .badge.ok { background: rgba(94,230,255,.12); color: var(--accent); }
+  .badge.open, .badge.run { color: var(--accent); } .badge.design { color: var(--mauve); } .badge.fail { background: rgba(255,93,108,.14); color: var(--red); }
+  .badge.post { color: var(--t2); } .badge.skip { color: var(--sub); }
+  .tag { padding: 0 8px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 11px; font-weight: 600; }
   .tag.deep { color: var(--mauve); } .tag.bad { color: var(--red); }
-  .empty { padding: 20px; text-align: center; color: var(--sub); background: var(--mantle); border: 1px solid var(--s0); border-radius: 12px; }
-  .callout { padding: 12px 16px; border-radius: 10px; background: var(--mantle); border: 1px solid var(--s1); font-size: 14px; }
-  .callout.bad { border-color: rgba(243, 139, 168, .55); } .callout.warn { border-color: rgba(250, 179, 135, .55); }
+  .empty { padding: 28px 18px; text-align: center; color: var(--sub); font-size: 13px; background: var(--mantle); border: 1px solid var(--s0); border-radius: 14px; }
+  .callout { padding: 11px 15px; border-radius: 12px; background: var(--mantle); border: 1px solid var(--s1); font-size: 13px; color: var(--t2); }
+  .callout.bad { border-color: rgba(255,93,108,.5); } .callout.warn { border-color: rgba(255,181,71,.5); }
+  .callout code, .callout b { color: var(--text); }
 
   /* Buttons and fields */
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 8px;
-         border: 0; background: var(--s0); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  a.btn:hover { text-decoration: none; }
-  .btn.primary { background: var(--blue); color: var(--crust); font-weight: 650; } a.btn.primary:hover { color: var(--crust); }
-  .btn.approve { background: var(--green); color: var(--crust); font-weight: 700; }
-  .btn.approve-outline { background: transparent; border: 1px solid var(--green); color: var(--green); font-weight: 650; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 15px; border-radius: 999px;
+         border: 1px solid var(--s1); background: var(--s0); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--s2); } a.btn:hover { text-decoration: none; color: var(--text); }
+  .btn.primary { border-color: var(--accent); background: rgba(94,230,255,.14); color: var(--text);
+                 box-shadow: 0 0 18px rgba(94,230,255,.3), inset 0 0 12px rgba(94,230,255,.12); }
+  a.btn.primary:hover { color: var(--text); }
+  .btn.approve { border-color: var(--accent); background: rgba(94,230,255,.14); color: var(--text); box-shadow: 0 0 18px rgba(94,230,255,.3); }
+  .btn.approve-outline { background: transparent; border: 1px solid rgba(94,230,255,.5); color: var(--accent); }
   .btn.deep { color: var(--mauve); }
-  .btn.ghost { background: transparent; border: 1px solid var(--s1); color: var(--sub); }
+  .btn.ghost, .btn.quiet { background: transparent; border-color: transparent; color: var(--t2); }
+  .btn.ghost:hover, .btn.quiet:hover { color: var(--text); background: var(--s0); }
   .btn.quiet.edge { border: 1px solid var(--s1); }
-  .btn.big { min-height: 44px; font-size: 15px; } .btn.small { min-height: 36px; padding: 0 14px; font-size: 13px; }
-  .btn.tiny { min-height: 32px; padding: 0 10px; font-size: 12px; } .btn.wide { width: 100%; }
-  .btn:disabled { opacity: .4; cursor: not-allowed; }
-  /* A link that leaves for GitHub (or another review) is an icon; buttons that change something keep their words */
+  .btn.danger { background: transparent; border-color: rgba(255,93,108,.35); color: #ff8a95; }
+  .btn.big { min-height: 40px; font-size: 14px; } .btn.small { min-height: 32px; padding: 0 13px; font-size: 12px; }
+  .btn.tiny { min-height: 28px; padding: 0 10px; font-size: 12px; } .btn.wide { width: 100%; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
   /* Every button says what it does; an icon only helps find it. A link that leaves for GitHub is outlined and ends in ↗. */
-  .btn .ic { width: 16px; height: 16px; flex: none; } .btn.tiny .ic { width: 14px; height: 14px; }
-  .btn .ext { width: 12px; height: 12px; flex: none; color: var(--sub); } .btn.tiny .ext { width: 10px; height: 10px; }
+  .btn .ic { width: 15px; height: 15px; flex: none; } .btn.tiny .ic { width: 13px; height: 13px; }
+  .btn .ext { width: 11px; height: 11px; flex: none; color: var(--sub); } .btn.tiny .ext { width: 10px; height: 10px; }
   .btn.out { background: transparent; border: 1px solid var(--s1); color: var(--text); }
   a.btn.out:hover { background: var(--s0); border-color: var(--s2); color: var(--text); text-decoration: none; }
   .btn.small.out, .btn.small.icon { padding: 0 12px; } .btn.tiny { gap: 6px; }
-  .btn:focus-visible, .glink:focus-visible { outline: 2px solid var(--lav); outline-offset: 2px; }
-  .glink { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; } .glink .ic { width: 13px; height: 13px; } .glink .ext { width: 10px; height: 10px; }
-  .where .ext { display: inline-block; width: 10px; height: 10px; margin-left: 4px; vertical-align: -1px; } /* stays at the end of a path that wraps */
+  .glink { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; } .glink .ic { width: 13px; height: 13px; } .glink .ext { width: 10px; height: 10px; }
+  .where .ext { display: inline-block; width: 10px; height: 10px; margin-left: 4px; vertical-align: -1px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tail { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
   form.inline { display: inline; }
-  textarea { width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--base); border: 1px solid var(--s1); color: var(--text);
-             font: inherit; font-size: 14px; resize: vertical; }
-  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue); flex: none; }
-  select { min-height: 40px; font: inherit; font-size: 14px; background: var(--mantle); color: var(--text); border: 1px solid var(--s1); border-radius: 8px; padding: 0 10px; }
+  textarea { width: 100%; padding: 10px 12px; border-radius: 10px; background: rgba(3,6,10,.7); border: 1px solid var(--s1); color: var(--text);
+             font: inherit; font-size: 13px; resize: vertical; }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+  select { min-height: 34px; font: inherit; font-size: 12px; background: rgba(8,12,18,.6); color: var(--text); border: 1px solid var(--s1); border-radius: 999px; padding: 0 12px; }
 
   /* Running reviews */
-  .running { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; }
-  .running .paren { color: var(--sub); font-size: 14px; }
+  .running { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; }
+  .running .paren { color: var(--sub); font-size: 12px; }
   .running .stage:not(:empty)::before { content: " · "; }
   .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .steps li { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--sub); }
-  .steps .bar { height: 4px; border-radius: 2px; background: var(--s0); }
-  .steps li.done .bar { background: var(--green); } .steps li.now .bar { background: var(--peach); } .steps li.now { color: var(--peach); font-weight: 600; }
+  .steps li { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--sub); }
+  .steps .bar { height: 3px; border-radius: 2px; background: var(--s1); }
+  .steps li.done .bar { background: var(--accent); } .steps li.now .bar { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .steps li.now { color: var(--accent); font-weight: 600; } .steps li.done { color: var(--t2); }
 
   /* Tables */
-  .tbl-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--s0); background: var(--mantle); }
-  .tbl { width: 100%; min-width: 960px; border-collapse: collapse; font-size: 14px; }
-  .tbl th { padding: 12px 16px; text-align: left; color: var(--sub); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-  .tbl td { padding: 12px 16px; border-top: 1px solid var(--s0); vertical-align: top; }
-  .tbl .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .tbl .when { color: var(--sub); white-space: nowrap; }
-  .prcell { display: flex; flex-direction: column; gap: 2px; } .prcell .ttl { font-weight: 550; } .prcell .meta { display: block; }
-  .size { padding: 2px 8px; border-radius: 6px; background: var(--s0); font-size: 12px; font-weight: 600; color: var(--sub); white-space: nowrap; }
-  .plabel { padding: 2px 8px; border-radius: 6px; background: var(--s0); color: var(--sub); font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .plabel.high { color: var(--red); } .plabel.medium { color: var(--peach); } .plabel.low { color: var(--green); }
+  .tbl-wrap { overflow-x: auto; border-radius: 14px; border: 1px solid var(--s0); background: var(--mantle); }
+  .tbl { width: 100%; min-width: 880px; border-collapse: collapse; font-size: 13px; }
+  .tbl th { padding: 10px 14px; text-align: left; color: var(--sub); font-size: 11px; font-weight: 500; }
+  .tbl td { padding: 11px 14px; border-top: 1px solid var(--s0); vertical-align: top; color: var(--t2); }
+  .tbl td b { color: var(--text); }
+  .tbl .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+  .tbl .when { color: var(--sub); white-space: nowrap; font-size: 12px; }
+  .tbl tbody tr[data-open] { cursor: pointer; } .tbl tbody tr[data-open]:hover td { background: rgba(255,255,255,.025); }
+  .tbl tbody tr.on td { background: rgba(94,230,255,.06); } .tbl tbody tr.on td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+  .prcell { display: flex; flex-direction: column; gap: 2px; } .prcell .ttl { font-weight: 500; } .prcell .meta { display: block; }
+  .size { padding: 1px 8px; border-radius: 6px; background: var(--s0); font-size: 11px; font-weight: 600; color: var(--sub); white-space: nowrap; }
+  .plabel { padding: 1px 7px; border-radius: 6px; background: var(--s0); color: var(--sub); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .plabel.high { color: var(--red); } .plabel.medium { color: var(--peach); } .plabel.low { color: var(--accent); }
   .labels { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
-  .size.small { color: var(--green); } .size.medium { color: var(--yellow); } .size.large { color: var(--peach); } .size.deep { color: var(--mauve); }
+  .size.small { color: var(--accent); } .size.medium { color: var(--peach); } .size.large { color: #ff9a6b; } .size.deep { color: var(--mauve); }
   .outcome { display: flex; align-items: center; gap: 8px; } .outcome b { font-weight: 600; white-space: nowrap; }
   /* In a table the outcome and its note stack, the outcome on the row's first line like the other cells */
   .ocell { display: flex; flex-direction: column; gap: 2px; } .ocell .ohead { display: flex; align-items: center; gap: 8px; }
-  .ocell .ohead b { font-weight: 600; white-space: nowrap; } .ocell .sub { padding-left: 16px; font-size: 13px; }
+  .ocell .ohead b { font-weight: 600; white-space: nowrap; color: var(--text); } .ocell .sub { padding-left: 15px; font-size: 12px; }
   .lstack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 
   /* A review */
-  .crumbs { font-size: 13px; color: var(--sub); }
-  .prhead { display: flex; flex-direction: column; gap: 10px; } .prhead h1 { font-size: 26px; line-height: 1.25; }
-  .titlerow { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; } .titlerow h1 { flex: 1 1 520px; } .add { color: var(--green); } .del { color: var(--red); }
+  .crumbs { font-size: 12px; color: var(--sub); }
+  .prhead { display: flex; flex-direction: column; gap: 10px; } .prhead h1 { font-size: 22px; line-height: 1.3; }
+  .titlerow { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; } .titlerow h1 { flex: 1 1 520px; }
+  .add { color: var(--green); } .del { color: #ff8a95; }
   .cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
-  .maincol { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
-  .sidecol { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  .maincol { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 26px; }
+  .sidecol { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 16px; position: sticky; top: 76px; }
+  @media (max-width: 1000px) { .sidecol { position: static; } }
   .sumgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-  .note { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; } .note p { font-size: 14px; }
-  .lbl { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--sub); } .lbl.design { color: var(--mauve); }
-  .list { padding: 0; } .list .item { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--s0); }
+  .note { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; } .note p { font-size: 13px; color: var(--t2); }
+  .lbl { font-size: 11px; font-weight: 600; color: var(--sub); } .lbl.design { color: var(--mauve); }
+  .list { padding: 0; } .list .item { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--s0); }
   .list .item:last-child { border-bottom: 0; }
-  .list .item.settled { gap: 4px; padding: 12px 18px; font-size: 14px; } .list .item.settled > .sub { font-size: 13px; padding-left: 24px; }
+  .list .item.settled { gap: 4px; padding: 11px 16px; font-size: 13px; } .list .item.settled > .sub { font-size: 12px; padding-left: 24px; }
   .itemhead .tail { align-self: center; }
   .itemhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-  .sev { padding: 1px 8px; border-radius: 6px; background: var(--s0); color: var(--sub); font-size: 12px; font-weight: 650; white-space: nowrap; }
-  .sev.high { color: var(--red); } .sev.medium, .sev.open { color: var(--peach); } .sev.low { color: var(--sub); } .sev.ok { color: var(--green); }
-  .check { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .finding { gap: 12px; padding: 16px 18px; }
+  .sev { padding: 1px 7px; border-radius: 6px; background: var(--s0); color: var(--sub); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .sev.high { color: var(--red); } .sev.medium, .sev.open { color: var(--peach); } .sev.low { color: var(--t2); } .sev.ok { color: var(--accent); } .sev.design { color: var(--mauve); }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .finding { gap: 12px; padding: 14px 16px; }
   .fhead { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; } .fhead input { margin-top: 3px; }
-  .ftitle { display: flex; flex-direction: column; gap: 6px; min-width: 0; } .ftitle .ttl { font-weight: 650; }
-  .cert { font-weight: 700; } .cert.hi { color: var(--green); } .cert.mid { color: var(--yellow); } .cert.lo { color: var(--peach); }
-  .where { font-family: var(--mono); font-size: 13px; }
-  .code { margin: 0; padding: 8px 0; border-radius: 8px; background: var(--crust); border: 1px solid var(--s0); overflow-x: auto;
-          font: 12.5px/1.6 var(--mono); }
+  .ftitle { display: flex; flex-direction: column; gap: 6px; min-width: 0; } .ftitle .ttl { font-weight: 600; }
+  .cert { font-weight: 600; font-family: var(--mono); } .cert.hi { color: var(--accent); } .cert.mid { color: var(--peach); } .cert.lo { color: #ff9a6b; }
+  .where { font-family: var(--mono); font-size: 12px; }
+  .code { margin: 0; padding: 8px 0; border-radius: 10px; background: rgba(3,6,10,.8); border: 1px solid var(--s0); overflow-x: auto;
+          font: 12px/1.6 var(--mono); color: var(--t2); }
   .code span { display: block; padding: 0 12px; white-space: pre; } .code i, .code b { font-style: normal; font-weight: 400; color: var(--dim); user-select: none; }
   .code i { display: inline-block; width: 3em; text-align: right; margin-right: 1em; } .code b { margin-right: .6em; }
-  .code .add { background: rgba(166, 227, 161, .07); } .code .add b { color: var(--green); }
-  .code .tgt { background: rgba(137, 180, 250, .16); } .code .tgt i { color: var(--blue); }
-  .mini { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 18px; font-size: 14px; }
+  .code .add { background: rgba(95,216,163,.07); color: var(--text); } .code .add b { color: var(--green); }
+  .code .tgt { background: rgba(94,230,255,.12); } .code .tgt i { color: var(--accent); }
+  .mini { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; font-size: 13px; }
   .mini .what { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .mini .head { display: flex; align-items: baseline; gap: 10px; } .mini .head .ttl { font-weight: 600; }
+  .mini .head { display: flex; align-items: baseline; gap: 10px; } .mini .head .ttl { font-weight: 500; }
   .mini .acts { margin-left: auto; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
-  details.card { padding: 14px 18px; color: var(--sub); font-size: 14px; } details.card > summary { cursor: pointer; font-weight: 600; }
+  details.card { padding: 12px 16px; color: var(--sub); font-size: 13px; } details.card > summary { cursor: pointer; font-weight: 500; color: var(--t2); }
   details.card[open] > summary { margin-bottom: 10px; } details.card .mini { padding: 10px 0; border-top: 1px solid var(--s0); }
-  .decision { display: flex; flex-direction: column; gap: 10px; padding: 18px; border-color: var(--s1); }
+  .decision { display: flex; flex-direction: column; gap: 10px; padding: 18px; border-color: var(--s1); box-shadow: inset 3px 0 0 var(--peach); }
   .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .grid2 .btn { white-space: normal; text-align: center; line-height: 1.25; padding: 6px 10px; }
-  .facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; padding: 18px; font-size: 13px; }
-  .facts dt { color: var(--sub); } .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-  .about p { font-size: 15px; }
-  .note code, .runrow code, .list .item code { font-family: var(--mono); font-size: .88em; background: var(--s0); padding: 1px 5px; border-radius: 4px; }
+  .facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; padding: 16px 18px; font-size: 12px; }
+  .facts dt { color: var(--sub); } .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--t2); }
+  .about p { font-size: 14px; color: var(--t2); }
+  .note code, .runrow code, .list .item code, .sp code, .tl code { font-family: var(--mono); font-size: .9em; background: var(--s0); padding: 1px 5px; border-radius: 4px; color: var(--text); }
   form#decide { display: none; } /* only its fields' owner: the fields and buttons sit where they're read */
-  .approval { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 10px; background: var(--base); border: 1px solid var(--s0); }
-  .approval .aline { display: flex; align-items: baseline; gap: 10px; font-size: 14px; } .approval .aline b { font-size: 22px; }
-  .approval .warn { color: var(--peach); } .approval code { font-family: var(--mono); font-size: .88em; background: var(--s0); padding: 1px 5px; border-radius: 4px; }
-  .tally { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; font-size: 14px; }
+  .approval { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; background: rgba(3,6,10,.5); border: 1px solid var(--s0); }
+  .approval .aline { display: flex; align-items: baseline; gap: 10px; font-size: 13px; } .approval .aline b { font-size: 20px; }
+  .approval .warn { color: var(--peach); } .approval code { font-family: var(--mono); font-size: .9em; background: var(--s0); padding: 1px 5px; border-radius: 4px; }
+  .tally { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; font-size: 13px; color: var(--t2); }
   .fchips, .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .fchip { padding: 2px 10px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 12px; font-weight: 650; }
+  .fchip { padding: 2px 9px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 11px; font-weight: 600; }
   .fchip.high { color: var(--red); } .fchip.medium { color: var(--peach); } .fchip.design { box-shadow: inset 0 0 0 1px var(--mauve); }
-  .fbtn { min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--s1); background: transparent; color: var(--sub);
-          font: inherit; font-size: 13px; cursor: pointer; }
+  .fbtn { min-height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--s1); background: transparent; color: var(--sub);
+          font: inherit; font-size: 12px; cursor: pointer; }
   .fbtn[aria-pressed=true] { background: var(--s0); border-color: var(--s2); color: var(--text); font-weight: 600; }
-  .runrow { gap: 6px; } .runrow p { font-size: 13px; } .runrow .bad { color: var(--red); } .runrow .ok { color: var(--green); }
+  .runrow { gap: 6px; } .runrow p { font-size: 12px; } .runrow .bad { color: var(--red); } .runrow .ok { color: var(--accent); }
+  .runrow .itemhead b { color: var(--text); font-weight: 600; }
+  /* The score: what makes it, slot by slot */
+  .detailscore { max-width: 760px; display: flex; flex-direction: column; gap: 10px; }
+  .scores { display: flex; flex-wrap: wrap; gap: 6px; }
+  .spill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; font-weight: 600;
+           border: 1px solid currentColor; border-radius: 999px; padding: 2px 9px; }
+  .spill .pl { font-weight: 400; opacity: .75; font-family: var(--sans); } .spill.good { color: var(--accent); } .spill.mid { color: var(--peach); } .spill.bad { color: var(--red); }
+  .scorewhy { font-size: 13px; color: var(--t2); line-height: 1.55; max-width: 72ch; }
+  .cg { background: rgba(3,6,10,.45); border: 1px solid var(--s1); border-radius: 12px; padding: 12px 14px; }
+  .cg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .cg-t { font-size: 11px; color: var(--sub); font-weight: 600; }
+  .cg-verdict { font-size: 12px; font-weight: 600; }
+  .cg-score { font: 500 24px/1 var(--mono); margin-left: auto; } .cg-score small { font-size: 11px; color: var(--sub); }
+  .cg.green .cg-score, .cg.green .cg-verdict { color: var(--accent); } .cg.amber .cg-score, .cg.amber .cg-verdict { color: var(--peach); }
+  .cg.red .cg-score, .cg.red .cg-verdict { color: var(--red); }
+  .cg-bar { display: flex; gap: 3px; height: 30px; }
+  .cg-slot { position: relative; background: rgba(255,255,255,.03); border: 1px solid var(--s0); border-radius: 5px; overflow: hidden; display: flex; align-items: flex-end; }
+  .cg-earn { width: 100%; opacity: .75; } .cg-earn.good { background: var(--accent); } .cg-earn.mid { background: var(--peach); } .cg-earn.bad { background: var(--red); }
+  .cg-wt { position: absolute; top: 4px; left: 0; right: 0; text-align: center; font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--text); text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+  .cg-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin-top: 10px; }
+  .cg-leg { font-size: 12px; color: var(--sub); display: inline-flex; align-items: center; gap: 6px; }
+  .cg-leg i { font-style: normal; color: var(--dim); font-family: var(--mono); } .cg-leg em { font-style: normal; font-weight: 600; color: var(--text); font-family: var(--mono); }
+  .cg-leg .d { width: 8px; height: 8px; border-radius: 2px; } .d.good { background: var(--accent); } .d.mid { background: var(--peach); } .d.bad { background: var(--red); }
+  .cg-note { font-size: 11px; color: var(--sub); margin: 9px 0 0; line-height: 1.5; }
 
   /* Stats and history */
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   @media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .tile { padding: 16px 18px; } .tile .l { color: var(--sub); font-size: 13px; }
-  .tile .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; } .tile .all { color: var(--sub); font-size: 12px; }
+  .tile { padding: 14px 16px; } .tile .l { color: var(--sub); font-size: 12px; }
+  .tile .v { font: 400 24px/1.3 var(--mono); color: var(--text); } .tile .all { color: var(--sub); font-size: 11px; }
   .chart { width: 100%; height: auto; display: block; }
-  .chart .grid { stroke: var(--s1); stroke-width: 1; } .chart .bar { fill: var(--blue); } .chart .hit { fill: transparent; }
-  .chart g:hover .bar { fill: var(--mauve); } .chart g:hover .hit { fill: var(--s0); opacity: .35; }
+  .chart .grid { stroke: var(--s1); stroke-width: 1; } .chart .bar { fill: rgba(94,230,255,.65); } .chart .hit { fill: transparent; }
+  .chart g:hover .bar { fill: var(--accent); filter: drop-shadow(0 0 6px rgba(94,230,255,.6)); } .chart g:hover .hit { fill: var(--s0); }
   .chart text { fill: var(--sub); font-size: 11px; } .chart text.val { fill: var(--text); font-weight: 600; }
-  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .pager { display: flex; justify-content: space-between; }
+  details > summary.sub { cursor: pointer; font-size: 12px; margin-top: 8px; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .filters .btn { min-height: 34px; }
+  .pager { display: flex; justify-content: space-between; font-size: 13px; }
+  .hud { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 48px; }
+  .rings { display: flex; flex-wrap: wrap; gap: 22px 32px; }
+  .ringv { position: relative; display: grid; grid-template-columns: 80px auto; grid-template-rows: auto auto; column-gap: 14px; align-items: center; }
+  .ringv svg { grid-row: 1 / span 2; width: 80px; height: 80px; }
+  .ringv .track { fill: none; stroke: var(--s1); stroke-width: 2; } .ringv .arc { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(94,230,255,.55)); }
+  .ringv.need .arc { stroke: var(--peach); filter: drop-shadow(0 0 5px rgba(255,181,71,.5)); }
+  .ringv b { position: absolute; left: 0; top: 0; width: 80px; height: 80px; display: grid; place-items: center; font: 400 17px/1 var(--mono); color: var(--text); }
+  .ringv .l { font-size: 13px; color: var(--text); align-self: end; } .ringv .s { font-size: 11px; color: var(--sub); align-self: start; }
+  .ignored > summary { cursor: pointer; list-style: none; } .ignored > summary::-webkit-details-marker { display: none; }
+  .ignored > summary .h2::before { content: "▸"; color: var(--sub); transition: transform .2s; display: inline-block; }
+  .ignored[open] > summary .h2::before { transform: rotate(90deg); }
+  .ignored[open] > summary { margin-bottom: 12px; }
+  .hgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+  .hgrid.has-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 520px); }
+  .hgrid.has-panel .tbl { min-width: 0; }
+  .hgrid.has-panel .tbl th:nth-child(3), .hgrid.has-panel .tbl td:nth-child(3), .hgrid.has-panel .tbl th:nth-child(4), .hgrid.has-panel .tbl td:nth-child(4),
+  .hgrid.has-panel .tbl th:nth-child(5), .hgrid.has-panel .tbl td:nth-child(5) { display: none; }
+  @media (max-width: 1100px) { .hgrid.has-panel { grid-template-columns: minmax(0, 1fr); } }
 
   /* Settings: sections of rows, a label and its description on the left, the control and its default on the right */
   .set-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px; }
-  .set-nav { flex: 0 0 220px; position: sticky; top: 88px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+  .set-nav { flex: 0 0 220px; position: sticky; top: 76px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
   .set-nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 0 12px;
-               border-radius: 8px; color: var(--sub); font-weight: 500; }
+               border-radius: 10px; color: var(--sub); font-weight: 500; }
   .set-nav a:hover { background: var(--s0); color: var(--text); text-decoration: none; }
-  .set-nav a[aria-current=true] { background: var(--s0); color: var(--text); font-weight: 600; }
-  .set-nav .n { color: var(--peach); font-size: 12px; font-weight: 600; }
-  @media (max-width: 900px) { .set-nav { position: static; flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; } }
-  .set-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
-  .set { border-radius: 12px; background: var(--mantle); border: 1px solid var(--s0); }
+  .set-nav a[aria-current=true] { background: rgba(94,230,255,.08); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .set-nav a.yours::after { content: "under your name"; margin-left: auto; color: var(--peach); font-size: 10px; font-weight: 600; }
+  .set-nav .n { color: var(--peach); font-size: 11px; font-weight: 600; font-family: var(--mono); }
+  @media (max-width: 900px) { .set-nav { position: static; flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; } .set-nav a.yours::after { content: none; } }
+  .set-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
+  .set { border-radius: 16px; background: var(--mantle); border: 1px solid var(--s0); }
+  .set.yours { border-color: rgba(255,181,71,.35); box-shadow: inset 3px 0 0 var(--peach); }
   .set > .hd { padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 4px; }
   .set > .hd.split { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .set > .hd.split > div { display: flex; flex-direction: column; gap: 4px; }
-  .set h2 { font-size: 16px; font-weight: 650; }
-  .set .desc { color: var(--sub); font-size: 13px; }
+  .set h2 { font-size: 15px; font-weight: 600; }
+  .set .desc { color: var(--sub); font-size: 12px; }
   .set .callout { margin: 0 20px 14px; }
-  .srow { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 18px 20px; border-top: 1px solid var(--s0); }
+  .srow { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 16px 20px; border-top: 1px solid var(--s0); }
   .srow > .what { flex: 1 1 300px; display: flex; flex-direction: column; gap: 4px; }
   .srow > .ctl { flex: 0 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .srow.stack { flex-direction: column; gap: 8px; }
-  .slabel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
-  .pill { padding: 1px 8px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 12px; font-weight: 650; white-space: nowrap; }
-  .pill.changed { background: rgba(250, 179, 135, .16); color: var(--peach); }
-  .pill.restart { color: var(--yellow); }
-  .pill.yours { background: rgba(203, 166, 247, .16); color: var(--mauve); }
-  .pill.sm { font-size: 11px; }
-  .hint { color: var(--sub); font-size: 12px; } .hint .linkbtn { margin-left: 10px; vertical-align: -1px; }
-  .pagehead .hint { font-size: 13px; } .pagehead .hint code { padding: 2px 6px; border-radius: 4px; background: var(--s0); }
-  .hint code { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
-  .field { width: 100%; min-height: 40px; padding: 0 12px; border-radius: 8px; background: var(--base); border: 1px solid var(--s1);
-           color: var(--text); font: inherit; font-size: 14px; }
-  .field.num { width: 96px; } .field.mono { font: 14px var(--mono); }
-  .field:focus, .set textarea:focus, .drawer textarea:focus { outline: 2px solid var(--lav); outline-offset: 1px; }
-  .field:disabled { background: var(--mantle); border-style: dashed; color: var(--sub); cursor: not-allowed; }
-  .set textarea, .drawer textarea { font: 13px/1.6 var(--mono); background: var(--base); }
-  .unit { display: flex; align-items: center; gap: 10px; font-size: 14px; }
-  .locked { position: relative; } .locked > svg { position: absolute; left: 12px; top: 12px; color: var(--sub); }
+  .slabel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .pill { padding: 1px 8px; border-radius: 999px; background: var(--s0); color: var(--sub); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .pill.changed { background: rgba(255,181,71,.14); color: var(--peach); }
+  .pill.restart { color: var(--peach); }
+  .pill.yours { background: rgba(185,162,255,.14); color: var(--mauve); }
+  .pill.name { background: rgba(255,181,71,.14); color: var(--peach); }
+  .pill.sm { font-size: 10px; }
+  .hint { color: var(--sub); font-size: 11px; } .hint .linkbtn { margin-left: 10px; vertical-align: -1px; }
+  .pagehead .hint { font-size: 12px; } .pagehead .hint code { padding: 2px 6px; border-radius: 4px; background: var(--s0); }
+  .hint code { font-family: var(--mono); color: var(--t2); overflow-wrap: anywhere; }
+  .field { width: 100%; min-height: 36px; padding: 0 12px; border-radius: 10px; background: rgba(3,6,10,.7); border: 1px solid var(--s1);
+           color: var(--text); font: inherit; font-size: 13px; }
+  .field.num { width: 96px; } .field.mono { font: 13px var(--mono); }
+  .field:focus, .set textarea:focus, .drawer textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .field:disabled { background: transparent; border-style: dashed; color: var(--sub); cursor: not-allowed; }
+  .set textarea, .drawer textarea { font: 12px/1.6 var(--mono); background: rgba(3,6,10,.7); }
+  .unit { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--t2); }
+  .locked { position: relative; } .locked > svg { position: absolute; left: 12px; top: 10px; color: var(--sub); }
   .locked > .field { padding-left: 36px; }
-  .switch { position: relative; display: inline-block; width: 44px; height: 24px; flex: none; }
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; flex: none; }
   .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .switch .track { position: absolute; inset: 0; border-radius: 999px; background: var(--s1); pointer-events: none; transition: background .15s; }
-  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
-                          background: var(--crust); transition: left .15s; }
-  .switch input:checked + .track { background: var(--blue); } .switch input:checked + .track::after { left: 23px; }
-  .switch input:focus-visible + .track { outline: 2px solid var(--lav); outline-offset: 2px; }
+  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--sub); transition: left .15s; }
+  .switch input:checked + .track { background: var(--accent); box-shadow: 0 0 10px rgba(94,230,255,.45); } .switch input:checked + .track::after { left: 21px; background: var(--base); }
+  .set.yours .switch input:checked + .track { background: var(--peach); box-shadow: 0 0 10px rgba(255,181,71,.4); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
   .switch input:disabled { cursor: not-allowed; } .switch input:disabled + .track { opacity: .5; }
-  .swrow { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+  .swrow { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--t2); }
   .swrow:has(input:checked) .is-off, .swrow:not(:has(input:checked)) .is-on { display: none; }
-  .seg { display: inline-flex; align-self: flex-start; flex-wrap: wrap; padding: 3px; border-radius: 10px; background: var(--base); border: 1px solid var(--s1); }
-  .seg label, .tog { position: relative; display: inline-flex; align-items: center; cursor: pointer; font-size: 13px; font-weight: 600; }
-  .seg label { min-height: 34px; padding: 0 14px; border-radius: 7px; color: var(--sub); }
+  .seg { display: inline-flex; align-self: flex-start; flex-wrap: wrap; padding: 3px; border-radius: 999px; background: rgba(3,6,10,.6); border: 1px solid var(--s1); }
+  .seg label, .tog { position: relative; display: inline-flex; align-items: center; cursor: pointer; font-size: 12px; font-weight: 500; }
+  .seg label { min-height: 30px; padding: 0 13px; border-radius: 999px; color: var(--sub); }
   .seg input, .tog input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .seg label:hover { color: var(--text); }
-  .seg label:has(input:checked) { background: var(--s1); color: var(--text); }
-  .seg label:has(input:focus-visible), .tog:has(input:focus-visible) { outline: 2px solid var(--lav); outline-offset: 1px; }
+  .seg label:has(input:checked) { background: rgba(94,230,255,.14); color: var(--text); box-shadow: inset 0 0 0 1px rgba(94,230,255,.5); }
+  .seg label:has(input:focus-visible), .tog:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
   .seg label:has(input:disabled), .tog:has(input:disabled) { cursor: not-allowed; opacity: .6; }
   .togs { display: flex; flex-wrap: wrap; gap: 8px; }
-  .tog { gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--s1); color: var(--sub); }
+  .tog { gap: 6px; min-height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--s1); color: var(--sub); }
   .tog:hover { border-color: var(--s2); color: var(--text); }
-  .tog .ic { display: none; width: 14px; height: 14px; color: var(--blue); }
-  .tog:has(input:checked) { padding-left: 10px; border-color: var(--blue); background: rgba(137, 180, 250, .14); color: var(--text); }
+  .tog .ic { display: none; width: 13px; height: 13px; color: var(--accent); }
+  .tog:has(input:checked) { padding-left: 10px; border-color: rgba(94,230,255,.55); background: rgba(94,230,255,.12); color: var(--text); }
   .tog:has(input:checked) .ic { display: block; }
-  .confirm-high { display: none; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 8px; font-size: 13px;
-                  background: rgba(250, 179, 135, .08); border: 1px solid rgba(250, 179, 135, .55); }
+  .confirm-high { display: none; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; font-size: 12px; color: var(--t2);
+                  background: rgba(255,181,71,.07); border: 1px solid rgba(255,181,71,.5); }
   .togs:has(input[value=high]:checked) + .confirm-high { display: flex; }
-  .confirm-high label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+  .confirm-high label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; color: var(--text); }
   .rangerow { display: flex; align-items: center; gap: 14px; }
-  .rangerow input { flex: 1 1 auto; accent-color: var(--blue); }
-  .rangerow output { min-width: 48px; text-align: right; font-size: 18px; font-weight: 700; color: var(--green); }
-  .linkbtn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--blue);
-             font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .rangerow input { flex: 1 1 auto; accent-color: var(--accent); }
+  .rangerow output { min-width: 48px; text-align: right; font: 500 17px var(--mono); color: var(--accent); }
+  .linkbtn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--accent);
+             font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
   .linkbtn:hover { color: var(--lav); } .linkbtn .ic { width: 12px; height: 12px; }
-  .sig { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 8px; background: var(--crust); border: 1px solid var(--s0); font-size: 13px; }
-  .sig .k { color: var(--sub); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .sig { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 10px; background: rgba(3,6,10,.6); border: 1px solid var(--s0); font-size: 12px; color: var(--t2); }
+  .sig .k { color: var(--sub); font-size: 11px; font-weight: 600; }
   .sig .end { color: var(--sub); font-size: 11px; overflow-wrap: anywhere; }
   .zones { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border-top: 1px solid var(--s0); }
-  .zbar { position: relative; display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: rgba(250, 179, 135, .45); }
-  .zbar .z1 { background: rgba(166, 227, 161, .35); } .zbar .z2 { background: rgba(249, 226, 175, .4); } .zbar .z3 { background: rgba(250, 179, 135, .45); }
-  .zbar .now { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--text); }
-  .zlabels { display: grid; font-size: 12px; color: var(--sub); } .zlabels span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .zbar { position: relative; display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255,93,108,.35); }
+  .zbar .z1 { background: rgba(94,230,255,.4); } .zbar .z2 { background: rgba(255,181,71,.4); } .zbar .z3 { background: rgba(255,93,108,.35); }
+  .zbar .now { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--text); box-shadow: 0 0 6px var(--text); }
+  .zlabels { display: grid; font-size: 11px; color: var(--sub); } .zlabels span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .acct { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; padding: 16px 20px 20px; }
-  .acct .face { width: 56px; height: 56px; border-radius: 50%; flex: none; }
-  .acct span.face { display: grid; place-items: center; background: var(--s1); color: var(--text); font-size: 22px; font-weight: 700; }
+  .acct .face { width: 52px; height: 52px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px rgba(94,230,255,.35); }
+  .acct span.face { display: grid; place-items: center; background: var(--s1); color: var(--text); font-size: 20px; font-weight: 600; }
   .acct .who { flex: 1 1 260px; display: flex; flex-direction: column; gap: 6px; }
-  .acct .who b { font-size: 16px; font-weight: 650; }
-  .orgs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
-  .orgs .of { color: var(--sub); font-size: 13px; }
+  .acct .who b { font-size: 15px; font-weight: 600; }
+  .orgs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+  .orgs .of { color: var(--sub); font-size: 12px; }
   .orgs .org { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; background: var(--s0); color: var(--sub); }
   .orgs .org.on { color: var(--text); font-weight: 600; }
-  .rhead, .rrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 130px 70px 92px; gap: 0 16px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--s0); }
-  .rhead { padding-top: 10px; padding-bottom: 10px; color: var(--sub); font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-  .rrow { font-size: 14px; } .rrow.off > :not(.keep) { opacity: .6; }
+  .rhead, .rrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 130px 70px 92px; gap: 0 16px; align-items: center; padding: 13px 20px; border-top: 1px solid var(--s0); }
+  .rhead { padding-top: 9px; padding-bottom: 9px; color: var(--sub); font-size: 11px; font-weight: 500; }
+  .rrow { font-size: 13px; } .rrow.off > :not(.keep) { opacity: .6; }
   .rrow .nm, .prow .nm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .rrow .nm > span:first-child, .prow .nm > span:first-child { display: flex; align-items: center; gap: 8px; }
-  .rrow .nm b, .prow .nm b { font-weight: 650; }
-  .rrow .area, .prow .what { color: var(--sub); font-size: 13px; } .rrow .area::first-letter { text-transform: uppercase; }
-  .rrow .runs { color: var(--sub); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rrow .runs.mono { font-family: var(--mono); } .rrow .model { font-size: 13px; } .rrow .btn { justify-self: start; }
+  .rrow .nm b, .prow .nm b { font-weight: 600; }
+  .rrow .area, .prow .what { color: var(--sub); font-size: 12px; } .rrow .area::first-letter { text-transform: uppercase; }
+  .rrow .runs { color: var(--sub); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rrow .runs.mono { font-family: var(--mono); } .rrow .model { font-size: 12px; color: var(--t2); } .rrow .btn { justify-self: start; }
   @media (max-width: 760px) { .rhead { display: none; } .rrow { grid-template-columns: minmax(0, 1fr) auto auto; } .rrow .runs, .rrow .model { display: none; } }
-  .set .foot-note { padding: 14px 20px 18px; border-top: 1px solid var(--s0); color: var(--sub); font-size: 13px; }
+  .set .foot-note { padding: 14px 20px 18px; border-top: 1px solid var(--s0); color: var(--sub); font-size: 12px; }
   .set .foot-note b { color: var(--text); font-weight: 600; }
-  .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 20px; border-top: 1px solid var(--s0); font-size: 14px; }
+  .prow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 13px 20px; border-top: 1px solid var(--s0); font-size: 13px; }
   .prow .nm { flex: 1 1 280px; } .prow .acts { display: flex; align-items: center; gap: 8px; }
-  .frow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 20px; border-top: 1px solid var(--s0); font-size: 14px; }
+  .frow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 20px; border-top: 1px solid var(--s0); font-size: 13px; }
   .frow .k { flex: 0 0 140px; font-weight: 600; }
-  .frow code { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; font: 13px var(--mono); color: var(--sub); }
-  .btn.line { background: transparent; border: 1px solid var(--s1); color: var(--sub); } .btn.line:hover { color: var(--text); border-color: var(--s2); }
-  .savebar { position: sticky; bottom: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 14px 12px 18px;
-             border-radius: 12px; background: rgba(24, 24, 37, .88); -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
-             border: 1px solid var(--s1); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
-  .savebar .dot { background: var(--peach); }
-  .savebar .what { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
-  .savebar .what b { font-weight: 650; } .savebar .what span { color: var(--sub); font-size: 13px; overflow-wrap: anywhere; }
+  .frow code { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; font: 12px var(--mono); color: var(--sub); }
+  .btn.line { background: transparent; border: 1px solid var(--s1); color: var(--t2); } .btn.line:hover { color: var(--text); border-color: var(--s2); }
+  .savebar { position: sticky; bottom: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 10px 12px 10px 18px;
+             border-radius: 999px; background: rgba(8,12,18,.9); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%);
+             border: 1px solid rgba(94,230,255,.35); box-shadow: 0 0 24px rgba(94,230,255,.15), 0 12px 32px rgba(0,0,0,.5); }
+  .savebar .dot { background: var(--peach); box-shadow: 0 0 8px var(--peach); }
+  .savebar .what { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+  .savebar .what b { font-weight: 600; } .savebar .what span { color: var(--sub); font-size: 12px; overflow-wrap: anywhere; }
   .drawer { display: none; position: fixed; inset: 0; z-index: 50; }
   .drawer:target, .drawer.open { display: block; }
   body:has(.drawer:target), body:has(.drawer.open) { overflow: hidden; }
-  .drawer .scrim { position: absolute; inset: 0; background: rgba(17, 17, 27, .72); }
+  .drawer .scrim { position: absolute; inset: 0; background: rgba(3,6,10,.72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
   .drawer .scrim:hover { text-decoration: none; }
   .drawer form { position: absolute; top: 0; right: 0; bottom: 0; width: min(600px, 100%); display: flex; flex-direction: column;
-                 background: var(--mantle); border-left: 1px solid var(--s1); box-shadow: -24px 0 48px rgba(0, 0, 0, .45); }
-  .drawer .dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 28px 18px; border-bottom: 1px solid var(--s0); }
+                 background: rgba(8,12,18,.96); border-left: 1px solid rgba(94,230,255,.3); box-shadow: -24px 0 48px rgba(0,0,0,.5); }
+  .drawer .dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 26px 16px; border-bottom: 1px solid var(--s0); }
   .drawer .dhead > div { display: flex; flex-direction: column; gap: 6px; }
-  .drawer .kicker { color: var(--sub); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-  .drawer h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; }
-  .drawer .dbody { flex: 1 1 auto; overflow: auto; padding: 22px 28px; display: flex; flex-direction: column; gap: 22px; }
+  .drawer .kicker { color: var(--sub); font-size: 11px; font-weight: 600; }
+  .drawer h2 { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; }
+  .drawer .dbody { flex: 1 1 auto; overflow: auto; padding: 20px 26px; display: flex; flex-direction: column; gap: 20px; }
   .drawer .dbody .callout { margin: 0; }
-  .dfield { display: flex; flex-direction: column; gap: 6px; } .dfield > label, .dfield > .slabel { font-weight: 600; }
+  .dfield { display: flex; flex-direction: column; gap: 6px; } .dfield > label, .dfield > .slabel { font-weight: 600; font-size: 13px; }
   .dswitch { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .dswitch > div { display: flex; flex-direction: column; gap: 2px; } .dswitch .slabel { font-weight: 600; }
-  .drawer .dfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 16px 28px; border-top: 1px solid var(--s0); }
-  .drawer .dfoot .saved-as { flex: 1 1 160px; min-width: 0; color: var(--sub); font-size: 12px; }
+  .drawer .dfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 26px; border-top: 1px solid var(--s0); }
+  .drawer .dfoot .saved-as { flex: 1 1 160px; min-width: 0; color: var(--sub); font-size: 11px; }
 
   /* A PR's state on GitHub, coloured as GitHub does: open green, draft grey, merged purple, closed red */
-  .prstate { display: inline-flex; flex: none; vertical-align: -3px; } .prstate .pri { width: 16px; height: 16px; }
+  .prstate { display: inline-flex; flex: none; vertical-align: -3px; } .prstate .pri { width: 15px; height: 15px; }
   .prstate.open { color: var(--green); } .prstate.draft { color: var(--dim); } .prstate.merged { color: var(--mauve); } .prstate.closed { color: var(--red); }
   .prtitle { display: flex; align-items: flex-start; gap: 6px; } .prtitle .prstate { margin-top: 3px; }
-  .prpill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px 2px 8px; border-radius: 999px; font-size: 13px;
-            font-weight: 650; color: var(--crust); } .prpill .pri { width: 14px; height: 14px; }
+  .prpill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px 2px 8px; border-radius: 999px; font-size: 12px;
+            font-weight: 600; color: var(--crust); } .prpill .pri { width: 13px; height: 13px; }
   .prpill.open { background: var(--green); } .prpill.draft { background: var(--s1); color: var(--text); }
   .prpill.merged { background: var(--mauve); } .prpill.closed { background: var(--red); }
-  .closedout { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-radius: 10px; border: 1px dashed var(--s1); font-size: 14px; }
+  .closedout { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 12px; border: 1px dashed var(--s1); font-size: 13px; color: var(--t2); }
   .closedout > summary { cursor: pointer; }
   .closedout ul { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   .closedout li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 
   /* The footer */
-  .foot { border-top: 1px solid var(--s0); background: var(--mantle); }
-  .foot .inner { max-width: 1120px; margin: 0 auto; padding: 24px 32px 32px; display: flex; flex-wrap: wrap; align-items: center;
-                 justify-content: space-between; gap: 12px 32px; font-size: 13px; color: var(--sub); }
+  .foot { border-top: 1px solid var(--s0); background: rgba(5,8,12,.6); }
+  .foot .inner { max-width: 1480px; margin: 0 auto; padding: 20px 32px 28px; display: flex; flex-wrap: wrap; align-items: center;
+                 justify-content: space-between; gap: 12px 32px; font-size: 12px; color: var(--sub); }
   .foot .links { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-  @media (max-width: 640px) { .top { padding: 10px 16px; } main.page { padding: 24px 16px 48px; } .foot .inner { padding: 20px 16px 28px; } }
 
-  /* ───────────────────────── Agent-K dispatch inbox ───────────────────────── */
-  .dispatch { --d-paper: color-mix(in srgb, var(--s0) 34%, var(--base)); --d-panel: color-mix(in srgb, var(--s0) 55%, var(--base));
-    --d-line: var(--s0); --d-steel: var(--s1); --d-accent: var(--mauve);
-    --good: var(--green); --mid: var(--yellow); --bad: var(--red);
-    --good-soft: color-mix(in srgb, var(--green) 15%, transparent); --mid-soft: color-mix(in srgb, var(--yellow) 15%, transparent);
-    --bad-soft: color-mix(in srgb, var(--red) 15%, transparent); font-variant-numeric: tabular-nums; }
-  .dispatch .lede { max-width: 70ch; }
+  /* ───────── The control panel: the pyramid of levels, one list, and the side panel ───────── */
+  .cp-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .cp-grid.has-panel { grid-template-columns: 250px minmax(0, 1fr) minmax(0, 540px); }
+  .cp-levels { display: flex; flex-direction: column; gap: 22px; position: sticky; top: 76px; }
+  .pyr { display: flex; flex-direction: column; gap: 6px; }
+  .tier { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 54px; color: var(--t2);
+          background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.04)); text-align: center; }
+  a.tier:hover { text-decoration: none; color: var(--text); filter: brightness(1.25); }
+  .tier.t0 { clip-path: polygon(31% 0, 69% 0, 76.15% 100%, 23.85% 100%); }
+  .tier.t1 { clip-path: polygon(23.05% 0, 76.95% 0, 84.1% 100%, 15.9% 100%); }
+  .tier.t2 { clip-path: polygon(15.1% 0, 84.9% 0, 92.05% 100%, 7.95% 100%); }
+  .tier.t3 { clip-path: polygon(7.15% 0, 92.85% 0, 100% 100%, 0 100%); }
+  .tier .tl1 { display: flex; align-items: baseline; gap: 7px; } .tier .n { font: 500 15px/1 var(--mono); color: var(--t2); }
+  .tier .lb { font-size: 12px; font-weight: 500; } .tier .tl2 { font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .tier.needs.hot { background: linear-gradient(180deg, rgba(255,181,71,.24), rgba(255,181,71,.15)); color: var(--text); }
+  .tier.stuck.hot { background: linear-gradient(180deg, rgba(255,93,108,.22), rgba(255,93,108,.13)); color: var(--text); }
+  .tier.hot .n { color: var(--text); } .tier.hot .tl2 { color: var(--t2); }
+  .tier.progress { background: linear-gradient(180deg, rgba(94,230,255,.13), rgba(94,230,255,.07)); } .tier.progress .n { color: var(--accent); }
+  .tier.on { color: var(--text); } .tier.on .tl2 { color: var(--t2); } .tier.on .lb { font-weight: 650; }
+  .tier.needs.on { background: linear-gradient(180deg, rgba(255,181,71,.34), rgba(255,181,71,.24)); }
+  .tier.stuck.on { background: linear-gradient(180deg, rgba(255,93,108,.32), rgba(255,93,108,.22)); }
+  .tier.progress.on { background: linear-gradient(180deg, rgba(94,230,255,.26), rgba(94,230,255,.17)); }
+  .tier.handled.on { background: linear-gradient(180deg, rgba(255,255,255,.15), rgba(255,255,255,.1)); }
+  .tier.need { background: linear-gradient(180deg, rgba(255,181,71,.24), rgba(255,181,71,.15)); color: var(--text); }
+  .tier.fail { background: linear-gradient(180deg, rgba(255,93,108,.2), rgba(255,93,108,.12)); color: var(--text); }
+  .tier.ok { background: linear-gradient(180deg, rgba(94,230,255,.2), rgba(94,230,255,.12)); color: var(--text); }
+  .tier.need .tl2, .tier.fail .tl2, .tier.ok .tl2 { color: var(--t2); }
+  .pyrwrap.on-needs .t0, .pyrwrap.on-stuck .t1, .pyrwrap.on-progress .t2, .pyrwrap.on-handled .t3 { filter: drop-shadow(0 0 14px rgba(255,255,255,.25)); }
+  .cp-side { display: flex; flex-direction: column; gap: 6px; padding: 0 6px; }
+  .cp-side .spend { padding: 0; justify-content: center; }
+  .cp-side .policy { font-size: 11px; color: var(--sub); line-height: 1.5; text-align: center; }
+  .glass { background: var(--glass); border: 1px solid var(--s0); border-radius: 18px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+           box-shadow: 0 30px 80px -30px rgba(0,0,0,.85); }
+  .cp-list { padding: 16px 10px 12px; min-width: 0; }
+  .cp-list > .lhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 0 12px 14px; }
+  .cp-list > .lhead h1 { font-size: 15px; font-weight: 600; }
+  .cp-list > .lhead .sub { font-size: 12px; }
+  .lgroup { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 12px 6px; }
+  .lgroup .h2 { font-size: 12px; color: var(--t2); }
+  .lcols, .lrow { display: grid; grid-template-columns: 54px minmax(0, 1fr) 104px 110px 170px 58px; gap: 14px; align-items: center; }
+  .has-panel .lcols, .has-panel .lrow { grid-template-columns: 46px minmax(0, 1fr) 140px 46px; }
+  .has-panel .col-wide { display: none; }
+  .lcols { padding: 0 12px 8px; border-bottom: 1px solid var(--s0); font-size: 11px; color: var(--sub); }
+  .lcols > :last-child, .lrow .c-when { text-align: right; }
+  .lrows { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+  .lrow { position: relative; padding: 11px 12px; border-radius: 12px; border: 1px solid transparent; transition: background .15s; }
+  .lrow:hover { background: rgba(255,255,255,.035); }
+  .lrow.on { background: rgba(94,230,255,.07); border-color: rgba(94,230,255,.3); box-shadow: inset 2px 0 0 var(--accent), 0 0 24px rgba(94,230,255,.08); }
+  .lrow a.ttl { font-weight: 400; color: var(--t2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; font-size: 13px; }
+  .lrow a.ttl::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+  .lrow a.ttl:hover { text-decoration: none; color: var(--text); }
+  .lrow.on a.ttl { color: var(--text); font-weight: 500; }
+  .lrow a:not(.ttl), .lrow form, .lrow button, .lrow .running { position: relative; z-index: 1; }
+  .c-pr { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .c-pr .ref { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; color: var(--sub); }
+  .c-pr .ref .mono { color: var(--sub); } .c-pr .ref a.mono:hover { color: var(--accent); }
+  .c-pr .ref .err { font-family: var(--mono); }
+  .c-score { font: 500 14px/1 var(--mono); color: var(--text); } .c-score.green { color: var(--accent); } .c-score.red { color: var(--red); } .c-score.none { color: var(--sub); }
+  .c-author { font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-size { font-size: 12px; color: var(--t2); white-space: nowrap; }
+  .c-need { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 12px; font-weight: 500; color: var(--t2); }
+  .c-need.decide, .c-need.need, .c-need.open { color: var(--peach); } .c-need.fail { color: var(--red); } .c-need.design { color: var(--mauve); }
+  .c-need.ok { color: var(--accent); } .c-need .running { font-size: 12px; font-weight: 400; }
+  .c-need form { display: inline-flex; }
+  .c-need .nl { display: flex; align-items: baseline; gap: 8px; min-width: 0; } .c-need .nl .dot { flex: none; transform: translateY(-1px); }
+  .c-when { font: 12px var(--mono); color: var(--sub); }
+  .spinarc { transform-box: fill-box; transform-origin: center; animation: spin360 2.4s linear infinite; }
+  @keyframes spin360 { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinarc { animation: none; } }
+  .lgroup .fine { flex: 1 1 100%; }
+  .lempty { padding: 34px 14px; color: var(--sub); font-size: 13px; }
+  .lfoot { display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 0; }
+  .keys { font-size: 11px; color: var(--dim); }
+  .keys kbd { font: 11px var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--s1); color: var(--sub); }
+  .stale { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30; max-width: min(720px, calc(100vw - 32px));
+           border-radius: 999px; border-color: rgba(94,230,255,.4); background: rgba(8,14,20,.94); box-shadow: 0 0 24px rgba(94,230,255,.18); color: var(--text);
+           animation: toastOut .4s ease 7s forwards; }
+  @keyframes toastOut { to { opacity: 0; visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
-  /* info bar above the lanes */
-  .inbar { display: flex; align-items: center; gap: 10px; margin: 18px 0 2px; }
-  .inbar .seglabel { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
-  .infowrap { margin-left: auto; position: relative; }
-  .infobtn { font-weight: 800; font-style: italic; font-size: 14px; width: 24px; height: 24px; border-radius: 50%;
-    border: 1px solid var(--s1); background: var(--mantle); color: var(--sub); cursor: pointer; display: grid; place-items: center; }
-  .infobtn:hover, .infowrap.open .infobtn { color: var(--text); border-color: var(--s2); }
-  .infopop { position: absolute; top: 31px; right: 0; z-index: 30; width: 290px; max-width: 80vw; background: var(--mantle);
-    border: 1px solid var(--s1); border-radius: 10px; box-shadow: 0 12px 30px -10px rgba(0,0,0,.7); padding: 13px 14px;
-    opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .14s, transform .14s, visibility .14s; }
-  .infowrap:hover .infopop, .infowrap.open .infopop { opacity: 1; visibility: visible; transform: translateY(0); }
-  .infopop::before { content: ""; position: absolute; top: -6px; right: 8px; width: 10px; height: 10px; background: var(--mantle);
-    border-left: 1px solid var(--s1); border-top: 1px solid var(--s1); transform: rotate(45deg); }
-  .infopop h4 { font-family: var(--mono); font-size: 11px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); margin: 0 0 7px; }
-  .infopop p { font-size: 13px; line-height: 1.5; color: var(--sub); margin: 0 0 9px; }
-  .infopop b { color: var(--text); }
-  .infopop .wt { display: flex; flex-direction: column; gap: 3px; margin: 0 0 9px; font-family: var(--mono); font-size: 12px; color: var(--text); }
-  .infopop .wt i { font-style: normal; color: var(--dim); }
-  .infopop .bnd { display: flex; gap: 7px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--sub); margin-top: 4px; }
-  .infopop .bnd b { color: var(--text); } .infopop .sw { width: 9px; height: 9px; border-radius: 2px; flex: none; }
-
-  /* lanes */
-  .group { margin-top: 22px; }
-  .group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
-  .group-head h2 { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: var(--sub);
-    font-weight: 700; margin: 0; display: flex; align-items: center; gap: 9px; }
-  .group-head .bar { width: 16px; height: 2px; background: currentColor; }
-  .group-head .sub { font-size: 12px; color: var(--dim); }
-  .gcount { font-family: var(--mono); font-weight: 700; font-size: 12px; padding: 1px 8px; border-radius: 4px; }
-  .gcount.green { color: var(--green); background: var(--good-soft); }
-  .gcount.amber { color: var(--yellow); background: var(--mid-soft); }
-  .gcount.red { color: var(--red); background: var(--bad-soft); }
-  .tray { display: flex; flex-direction: column; gap: 12px; }
-
-  /* view toggle + swipe mode */
-  .segbtn { font-family: var(--mono); font-weight: 700; font-size: 12px; color: var(--sub); background: var(--mantle);
-    border: 1px solid var(--s1); border-radius: 7px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
-  .segbtn[aria-pressed="true"] { background: var(--mauve); border-color: var(--mauve); color: var(--crust); }
-  .segbtn:not([aria-pressed="true"]):hover { color: var(--text); }
-  .swbar { display: none; }
-  .dispatch[data-view="swipe"] .swbar { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-  .swbar .swcount { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--sub); }
-  .swbar .swhint { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-left: auto; }
-  .dispatch[data-view="swipe"] .tray { display: block; position: relative; }
-  .dispatch[data-view="swipe"] .tray .ticket { display: none; touch-action: pan-y; }
-  .dispatch[data-view="swipe"] .tray .ticket.top { display: flex; }
-  .dispatch[data-view="swipe"] .tray.multi .ticket.top {
-    box-shadow: 7px 7px 0 -2px var(--base), 8px 8px 0 -2px var(--s0), 14px 14px 0 -4px var(--base), 15px 15px 0 -4px var(--s0); }
-  .dispatch[data-view="swipe"] .tray .ticket.drag { transition: none; cursor: grabbing; }
-  .dispatch[data-view="swipe"] .tray .ticket.top:not(.drag) { transition: transform .28s cubic-bezier(.2,.8,.3,1), opacity .28s; }
-
-  /* ticket */
-  .ticket { display: flex; background: var(--d-paper); border: 1px solid var(--s0); border-radius: 10px; overflow: hidden; }
-  .ticket .stub { flex: none; width: 30px; display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--s0); }
-  .ticket .stub .v { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
-    writing-mode: vertical-rl; transform: rotate(180deg); color: var(--dim); }
-  .ticket.sig-green { border-left: 3px solid var(--green); } .ticket.sig-amber { border-left: 3px solid var(--yellow); }
-  .ticket.sig-red { border-left: 3px solid var(--red); }
-  .ticket.sig-green .stub .v { color: var(--green); } .ticket.sig-amber .stub .v { color: var(--yellow); } .ticket.sig-red .stub .v { color: var(--red); }
-  .tk { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .tkrow { display: flex; gap: 12px; padding: 13px 15px 2px; }
-  .tkmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; }
-  .printhead { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--dim); flex-wrap: wrap; }
-  .printhead .no { color: var(--text); font-weight: 600; } .printhead .dot { opacity: .5; }
-  .tk .ttl { font-size: 17px; font-weight: 650; line-height: 1.25; margin: 0; }
-  a.ttl:hover { color: var(--text); text-decoration: underline; }
-
-  /* fields + pills */
-  .fields { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
-  .field { display: flex; gap: 10px; align-items: baseline; }
-  .fk { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; color: var(--dim); font-weight: 700; width: 58px; flex: none; text-transform: uppercase; padding-top: 2px; }
-  .fv { min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
-  .fv .add { color: var(--green); font-weight: 700; } .fv .del { color: var(--red); font-weight: 700; } .fv .mono { font-family: var(--mono); color: var(--sub); }
-  .chip { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
-  .chip.sev-high { background: var(--bad-soft); color: var(--red); } .chip.sev-medium { background: var(--mid-soft); color: var(--yellow); }
-  .chip.sev-low { background: var(--s0); color: var(--sub); } .chip.clean { background: var(--good-soft); color: var(--green); }
-  .chip.lbl { background: var(--s0); color: var(--sub); font-weight: 400; }
-  .scores { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .spill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; font-weight: 700;
-    border: 1px solid currentColor; border-radius: 999px; padding: 2px 9px; }
-  .spill .pl { font-weight: 400; opacity: .7; } .spill.good { color: var(--green); } .spill.mid { color: var(--yellow); } .spill.bad { color: var(--red); }
-
-  /* SCORE stamp */
-  .tkside { flex: none; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 9px; padding: 1px 0 12px; }
-  .insp { font-family: var(--mono); color: var(--sub); border: 2px solid currentColor; border-radius: 6px; padding: 5px 11px 6px;
-    text-align: center; line-height: 1; transform: rotate(-4deg); display: flex; flex-direction: column; align-items: center; gap: 3px; }
-  .ticket.sig-green .insp { color: var(--green); } .ticket.sig-amber .insp { color: var(--yellow); } .ticket.sig-red .insp { color: var(--red); }
-  .insp .il { font-weight: 800; font-size: 9px; letter-spacing: .13em; opacity: .8; }
-  .insp b { font-size: 22px; font-weight: 800; letter-spacing: .01em; } .insp b i { font-style: normal; font-size: 11px; font-weight: 700; opacity: .5; }
-  .insp small { font-size: 10px; font-weight: 400; opacity: .72; white-space: nowrap; }
-  .tkgh { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--sub);
-    border: 1px solid var(--s1); border-radius: 7px; padding: 5px 10px; text-decoration: none; }
-  .tkgh:hover { color: var(--text); background: var(--s0); text-decoration: none; } .tkgh svg { width: 13px; height: 13px; }
-
-  /* inline detail */
-  .detail { border-top: 1px dashed var(--s1); padding: 13px 16px 2px; }
-  .cg { background: var(--d-panel); border: 1px solid var(--s1); border-radius: 9px; padding: 11px 13px 10px; margin: 0 0 13px; }
-  .cg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 9px; }
-  .cg-t { font-family: var(--mono); font-size: 11px; letter-spacing: .13em; color: var(--dim); font-weight: 700; }
-  .cg-verdict { font-family: var(--mono); font-size: 12px; font-weight: 700; }
-  .cg-score { font-size: 26px; font-weight: 800; line-height: 1; margin-left: auto; } .cg-score small { font-size: 12px; font-weight: 700; color: var(--dim); }
-  .cg.green .cg-score, .cg.green .cg-verdict { color: var(--green); } .cg.amber .cg-score, .cg.amber .cg-verdict { color: var(--yellow); }
-  .cg.red .cg-score, .cg.red .cg-verdict { color: var(--red); }
-  .cg-bar { display: flex; gap: 3px; height: 38px; }
-  .cg-slot { position: relative; background: var(--base); border: 1px solid var(--s0); border-radius: 4px; overflow: hidden; display: flex; align-items: flex-end; }
-  .cg-earn { width: 100%; } .cg-earn.good { background: var(--green); } .cg-earn.mid { background: var(--yellow); } .cg-earn.bad { background: var(--red); }
-  .cg-wt { position: absolute; top: 5px; left: 0; right: 0; text-align: center; font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--dim); }
-  .cg-legend { display: flex; flex-wrap: wrap; gap: 4px 15px; margin-top: 10px; }
-  .cg-leg { font-family: var(--mono); font-size: 12px; color: var(--sub); display: inline-flex; align-items: center; gap: 6px; }
-  .cg-leg i { font-style: normal; color: var(--dim); } .cg-leg em { font-style: normal; font-weight: 700; color: var(--text); }
-  .cg-leg .d { width: 8px; height: 8px; border-radius: 2px; } .d.good { background: var(--green); } .d.mid { background: var(--yellow); } .d.bad { background: var(--red); }
-  .cg-note { font-family: var(--mono); font-size: 11px; color: var(--dim); margin: 9px 0 0; line-height: 1.5; }
-  .dfindings { display: flex; flex-direction: column; gap: 9px; margin-bottom: 12px; }
-  .dfinding { border: 1px solid var(--s0); border-radius: 8px; padding: 10px 12px; background: var(--d-panel); }
-  .dfinding .fhd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
-  .dfinding .loc { font-family: var(--mono); font-size: 12px; color: var(--sub); } .dfinding .fnote { margin: 0; font-size: 13px; color: var(--text); line-height: 1.5; }
-  .dclean { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--sub); margin-bottom: 12px; } .dclean .ck { color: var(--green); font-weight: 700; }
-  .dmore { font-family: var(--mono); font-size: 12px; }
-  .detailscore { margin: 16px 0 8px; max-width: 760px; }
-  .detailscore .scores { margin-bottom: 11px; }
-  .scorewhy { font-size: 13px; color: var(--sub); margin: 10px 0 0; line-height: 1.5; max-width: 72ch; }
-
-  /* actions */
-  .tkacts { display: flex; align-items: center; gap: 9px; padding: 11px 15px; border-top: 1px dashed var(--s1); background: color-mix(in srgb, var(--mantle) 55%, var(--d-paper)); }
-  .tkacts .spacer { flex: 1; }
-  .tkacts .btn.sub { background: transparent; color: var(--sub); border: 1px solid transparent; }
-  .tkacts .btn.sub:hover { color: var(--text); background: var(--s0); }
-  .tkacts .caret { font-size: 10px; opacity: .7; transition: transform .2s; display: inline-block; } .ticket.open .caret { transform: rotate(180deg); }
-  .btn.hero { background: var(--mauve); border-color: var(--mauve); color: var(--crust); font-weight: 700; min-width: 150px; justify-content: center; }
-  .btn.hero:hover { filter: brightness(1.06); }
-  .ticket.sig-red .btn.hero { background: transparent; color: var(--sub); border: 1px solid var(--s1); min-width: 0; }
-  .ticket.sig-red .btn.hero:hover { color: var(--text); background: var(--s0); filter: none; }
-
-  /* ON THE LINE (preparing / running) */
-  .line { margin-top: 16px; background: var(--mantle); border: 1px solid var(--s0); border-radius: 10px; padding: 12px 14px 14px; }
-  .line-head { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--sub); margin-bottom: 11px; }
-  .line-head .n { color: var(--text); font-weight: 700; }
-  .feed { display: flex; flex-direction: column; gap: 8px; }
-  .dmini { display: flex; align-items: center; gap: 12px; background: var(--d-paper); border: 1px solid var(--s0); border-left: 3px solid var(--s2); border-radius: 6px; padding: 9px 12px; }
-  .dmini .mid { font-family: var(--mono); font-size: 13px; color: var(--text); font-weight: 700; }
-  .dmini .note { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--sub); }
-  .runsect { margin-top: 24px; }
-  .line-head .rsub { color: var(--dim); font-weight: 400; }
-  .rdot { width: 8px; height: 8px; border-radius: 50%; background: var(--mauve); flex: none;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mauve) 22%, transparent); animation: rpulse 1.6s ease-in-out infinite; }
+  /* The side panel */
+  .sp { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; padding: 16px 22px 20px; background: rgba(8,12,18,.76);
+        border-color: var(--s1); box-shadow: inset 1px 0 0 rgba(94,230,255,.18), 0 40px 120px -30px rgba(0,0,0,.9);
+        scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.14) transparent; }
+  .sp-in { display: flex; flex-direction: column; gap: 14px; animation: spIn .3s cubic-bezier(.2,.8,.2,1); }
+  @keyframes spIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .sp-in { animation: none; } }
+  .sp-top { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .sp-nav { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--s1); color: var(--t2); font-size: 13px; }
+  a.sp-nav:hover { color: var(--text); border-color: var(--s2); text-decoration: none; } span.sp-nav { opacity: .35; }
+  .sp-head { display: flex; align-items: flex-start; gap: 14px; }
+  .sp-title { font-size: 17px; font-weight: 500; line-height: 1.35; color: var(--text); text-wrap: balance; }
+  .sp-title .prstate { margin-right: 6px; vertical-align: -2px; }
+  .sp-head p { margin-top: 5px; font-size: 12px; color: var(--sub); }
+  .sp-score { position: relative; width: 46px; height: 46px; flex: none; display: grid; place-items: center; }
+  .sp-score svg { position: absolute; inset: 0; } .sp-score circle { fill: none; stroke-width: 2; }
+  .sp-score .track { stroke: var(--s1); } .sp-score .arc { stroke: var(--peach); stroke-linecap: round; }
+  .sp-score.green .arc { stroke: var(--accent); filter: drop-shadow(0 0 4px rgba(94,230,255,.6)); } .sp-score.red .arc { stroke: var(--red); }
+  .sp-score b { font: 500 14px/1 var(--mono); color: var(--peach); } .sp-score.green b { color: var(--accent); } .sp-score.red b { color: var(--red); }
+  a.sp-score:hover { text-decoration: none; }
+  .move { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: rgba(255,255,255,.03); border: 1px solid var(--s1);
+          box-shadow: inset 3px 0 0 var(--peach); }
+  .move.edge-fail { box-shadow: inset 3px 0 0 var(--red); } .move.edge-run { box-shadow: inset 3px 0 0 var(--accent); } .move.edge-done { box-shadow: inset 3px 0 0 var(--sub); }
+  .move h3 { font-size: 13px; font-weight: 600; color: var(--text); }
+  .move > p { font-size: 13px; color: var(--t2); line-height: 1.55; max-width: 62ch; }
+  .step { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--text); }
+  .step .num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; flex: none; background: var(--accent); color: var(--base); font-size: 11px; font-weight: 700; }
+  .pf { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0 12px 30px; cursor: pointer; border-top: 1px solid var(--s0); }
+  .pf:first-of-type { border-top: 0; }
+  .pf input { margin-top: 2px; }
+  .pf .pt { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .pf .ph { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pf .ph b { font-size: 13px; font-weight: 500; color: var(--text); }
+  .pf .px { font-size: 12px; color: var(--t2); line-height: 1.55; max-width: 62ch; }
+  .pf .pm { font-size: 11px; color: var(--sub); } .pf .pn { font-size: 11px; color: var(--dim); }
+  .pf:has(input:not(:checked)) .ph b { color: var(--t2); } .pf:has(input:not(:checked)) .px { color: var(--sub); }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .more { font-size: 12px; } .more > summary { cursor: pointer; color: var(--sub); list-style: none; display: inline-flex; gap: 6px; min-height: 28px; align-items: center; }
+  .more > summary::-webkit-details-marker { display: none; } .more > summary::after { content: "▾"; transition: transform .2s; }
+  .more[open] > summary::after { transform: rotate(180deg); } .more > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .fold { border-top: 1px solid var(--s0); }
+  .fold > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 42px; cursor: pointer; font-size: 12px; font-weight: 500; color: var(--text); }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary::before { content: "▸"; color: var(--sub); width: 10px; transition: transform .2s; }
+  .fold[open] > summary::before { transform: rotate(90deg); }
+  .fold > summary .sum { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 62%; }
+  .fold > div { padding: 2px 0 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--t2); }
+  .tl { list-style: none; margin: 0; padding: 2px 0 14px; display: flex; flex-direction: column; gap: 9px;
+        background: linear-gradient(var(--s1), var(--s1)) 61px 8px / 1px calc(100% - 26px) no-repeat; }
+  .tl li { display: grid; grid-template-columns: 48px 14px minmax(0, 1fr); gap: 6px; align-items: start; font-size: 12px; }
+  .tl .t { font: 11px/1.6 var(--mono); color: var(--sub); white-space: nowrap; }
+  .tl .d { justify-self: center; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--accent); }
+  .tl .x { color: var(--t2); line-height: 1.5; }
+  .tl .author .d { background: #070b10; border: 1.5px solid var(--t2); } .tl .you .d { background: var(--text); }
+  .tl .ok .d { background: var(--accent); box-shadow: 0 0 8px var(--accent); } .tl .fail .d { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .tl .now .d { background: var(--peach); box-shadow: 0 0 10px var(--peach); } .tl .live .d { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .tl .next .d { background: #070b10; border: 1.5px solid var(--dim); } .tl .next .x { color: var(--dim); }
+  .tl .now .x, .tl .live .x { color: var(--text); font-weight: 500; }
+  @media (prefers-reduced-motion: no-preference) { .tl .now .d, .tl .live .d { animation: rpulse 1.6s ease-in-out infinite; } }
   @keyframes rpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-  @media (prefers-reduced-motion: reduce) { .rdot { animation: none; } }
-  .rwork { background: var(--d-paper); border: 1px solid var(--s0); border-left: 3px solid var(--mauve); border-radius: 8px; padding: 11px 13px; }
-  .rwork-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 9px; }
-  .rwork-head .mid { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--text); }
-  .rwork-head .rtitle { font-weight: 600; color: var(--text); }
-  .rwork-head .rtitle:hover { text-decoration: underline; }
-  .rwork-head .rspace { flex: 1 1 16px; }
-  .rwork-head .rcost { font-family: var(--mono); font-size: 12px; color: var(--sub); }
-  @media (max-width: 640px) { .tkrow { flex-direction: column; } .tkside { flex-direction: row-reverse; align-items: center; justify-content: flex-start; } .insp { transform: none; } }
+  .sp-facts { margin: 0; display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 7px 14px; font-size: 12px; }
+  .sp-facts dt { color: var(--sub); } .sp-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--t2); }
+  .sp-runs { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+  .sp-runs div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
+  .sp-runs b { color: var(--text); font-weight: 600; } .sp-runs .m { color: var(--sub); }
+
+  /* Narrow windows: the panel goes under the list, then everything stacks */
+  @media (max-width: 1280px) { .cp-grid.has-panel { grid-template-columns: 230px minmax(0, 1fr); } .cp-grid.has-panel .sp { grid-column: 1 / -1; position: static; max-height: none; } }
+  @media (max-width: 860px) {
+    .cp-grid, .cp-grid.has-panel { grid-template-columns: minmax(0, 1fr); } .cp-levels { position: static; }
+    .lcols { display: none; } .lrow, .has-panel .lrow { grid-template-columns: 40px minmax(0, 1fr) 52px; } .lrow .col-wide, .lrow .c-need { grid-column: 2 / -1; }
+    .lrow .c-need { grid-row: 2; }
+  }
+  @media (max-width: 640px) { .top { padding: 10px 16px; } main.page { padding: 20px 16px 48px; } .foot .inner { padding: 18px 16px 26px; } .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style></head><body>
+<div class="space" aria-hidden="true">
+  <div class="layer" data-depth="far"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+  <div class="hglow"></div><canvas id="prb-stars"></canvas>
+  <div class="layer" data-depth="mid"><div class="orbit"><div class="ring ring1"></div><div class="ring ring2"></div><div class="ring ring3"><span class="moon"></span></div></div></div>
+  <div class="floor" data-depth="floor"><div class="plane"></div></div><div class="horizon"></div>
+</div>
 {{template "top" .}}{{end}}
 
 {{define "logo"}}<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#20242e"></rect><line x1="40" y1="40" x2="54.5" y2="54.5" stroke="#8da2ff" stroke-width="8.5" stroke-linecap="round"></line><circle cx="26" cy="26" r="16.5" fill="#2a2e38" stroke="#8da2ff" stroke-width="7"></circle><path d="M17.5 26.5 L24 33 L34.5 19.5" fill="none" stroke="#58bd81" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{end}}
@@ -623,7 +722,12 @@
     {{if .Daemon}}{{if .Watching}}<span class="chip"><span class="dot watching"></span><b>Watching</b><span class="sub">checked {{ago .LastPoll}}</span></span>
     {{else}}<span class="chip"><span class="dot bad"></span><b>Not watching</b><span class="sub">{{if .LastPoll.IsZero}}no check yet{{else}}last check {{ago .LastPoll}}{{end}}</span></span>{{end}}
     {{else}}<span class="chip" title="Started with personal-review-bot page: no polling, no reviews, no updates"><span class="dot"></span><b>Page only</b></span>{{end}}
-    {{if and .Daemon .Manual}}<a class="chip" href="/settings#reviewing" title="New requests wait on the main page until you start them"><span class="dot"></span><b>Automatic reviews off</b></a>{{end}}
+    <form class="hsw" method="post" action="/settings"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{navPath $.Nav}}">
+      <input type="hidden" name="AUTO_REVIEW" value="{{if .Manual}}1{{else}}0{{end}}">
+      <button class="hswitch" aria-pressed="{{if .Manual}}false{{else}}true{{end}}"{{if .ReviewLocked}} disabled title="Set in the environment"{{else}} title="{{if .Manual}}Off: new requests wait under Stuck until you start them. Click to review on its own{{else}}On: requests are reviewed as they come. Click to hold them for you instead{{end}}"{{end}}><span class="trk"></span>Auto-review</button></form>
+    <form class="hsw" method="post" action="/settings"{{if not .AutoApprove}} data-confirm="Approve PRs under your name on their own when a review scores {{.AutoApproveAt}} or more with nothing to post?"{{end}}><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{navPath $.Nav}}">
+      <input type="hidden" name="AUTO_APPROVE" value="{{if .AutoApprove}}0{{else}}1{{end}}">
+      <button class="hswitch yours" aria-pressed="{{if .AutoApprove}}true{{else}}false{{end}}"{{if .ApproveLocked}} disabled title="Set in the environment"{{else}} title="Approves under your name, strictly at {{.AutoApproveAt}}/100 or more with nothing to post"{{end}}><span class="trk"></span>Auto-approve ≥ {{.AutoApproveAt}}</button></form>
     {{with .Usage}}<span class="chip sub" title="Claude plan usage"><span>Plan</span>
       <span class="usage">5h <span class="meter"><span style="width: {{.FiveHour}}%"></span></span> <b>{{.FiveHour}}%</b></span>
       <span class="usage">week <span class="meter"><span style="width: {{.Week}}%"></span></span> <b>{{.Week}}%</b></span>
@@ -676,6 +780,7 @@
     <a href="/settings">Settings</a>
     <a href="{{.Repo}}" target="_blank" rel="noopener">Source</a></nav>
 </div></footer>{{end}}
+<script src="/space.js" defer></script><script src="/hud.js" defer></script>
 <script src="/running.js" defer></script><script src="/update.js" defer></script><script src="/bar.js" defer></script>
 </body></html>{{end}}
 
@@ -688,9 +793,9 @@
 
 {{define "steps"}}<ol class="steps" aria-label="Progress" data-steps-for="{{.ID}}">{{range reviewSteps .}}<li class="{{.State}}"><span class="bar"></span><span>{{.Label}}</span></li>{{end}}</ol>{{end}}
 
-{{define "review-table"}}<div class="tbl-wrap"><table class="tbl">
+{{define "review-table"}}{{$open := .Open}}<div class="tbl-wrap"><table class="tbl">
   <thead><tr><th scope="col">When</th><th scope="col">PR</th><th scope="col">Size</th><th scope="col">{{labelsColumn}}</th><th scope="col" class="n">Cost</th><th scope="col">Outcome</th></tr></thead>
-  <tbody>{{range .}}{{$o := outcome .}}<tr>
+  <tbody>{{range .Rows}}{{$o := outcome .}}<tr data-open="{{.ID}}"{{if eq .ID $open}} class="on"{{end}}>
     <td class="when">{{ago .CreatedAt}}</td>
     <td><div class="prcell"><span class="prtitle">{{template "pr-icon" .PR}}<a class="ttl" href="/r/{{.ID}}">{{.Title}}</a></span>
       <span class="meta"><a class="mono pr" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
@@ -726,141 +831,148 @@
   {{if .Scored}}<p class="cg-note">slot width = weight, bar fill = points earned, empty = risk deducted. 85+ clears on sight · 45–84 glance · under 45 needs you.</p>{{else}}<p class="cg-note">Risk isn't scored on this one yet — the number is the verifier's confidence alone. The full weighting fills in on the next review.</p>{{end}}
 </div>{{end}}
 
-{{define "d-ticket"}}{{$tok := .Token}}{{with .C}}{{$c := .Clearance}}<article class="ticket sig-{{$c.Band}}" data-id="{{.ID}}">
-  <div class="stub"><span class="v">{{if eq $c.Band "green"}}clear{{else if eq $c.Band "amber"}}glance{{else}}needs you{{end}}</span></div>
-  <div class="tk">
-    <div class="tkrow" aria-expanded="false">
-      <div class="tkmain">
-        <div class="printhead"><a class="no pr" href="{{timeline .Repo .Number}}" title="Every review of this PR">{{repoName .Repo}}#{{.Number}}</a><span class="dot">·</span>@{{.Author}}<span class="dot">·</span>{{ago .FinishedAt}}{{with iteration .Review}}<span class="dot">·</span>{{.}}{{end}}{{template "channel-tag" .Channel}}</div>
-        <a class="ttl" href="/r/{{.ID}}">{{.Title}}</a>
-        <div class="fields">
-          <div class="field"><span class="fk">Findings</span><span class="fv">{{range .Pending}}<span class="chip sev-{{.Severity}}">{{.Agent}} · {{.Severity}}</span>{{else}}<span class="chip clean">✓ none · clear</span>{{end}}</span></div>
-          {{with .Labels}}<div class="field"><span class="fk">Labels</span><span class="fv">{{range .}}<span class="chip lbl">{{.}}</span>{{end}}</span></div>{{end}}
-          <div class="field"><span class="fk">Size</span><span class="fv"><span class="mono">{{with .Tier}}{{.}} · {{end}}<span class="add">+{{.Additions}}</span> <span class="del">−{{.Deletions}}</span> · {{.Files}}f</span></span></div>
-        </div>
-        <div class="scores">
-          <span class="spill {{.ConfBand}}"><span class="pl">confidence</span>{{.Approval}}%</span>
-          {{if ge .PRRisk 0}}<span class="spill {{.PRBand}}"><span class="pl">PR risk</span>{{.PRRisk}}/10</span><span class="spill {{.ProdBand}}"><span class="pl">prod risk</span>{{.ProdRisk}}/10</span>{{end}}
-          <span class="spill {{timeBand .Took}}"><span class="pl">time</span>{{took .Review}}</span>
-          <span class="spill {{costBand .CostUSD}}"><span class="pl">cost</span>{{money .CostUSD}}</span>
-        </div>
+{{define "index"}}{{template "head" (page .Title .Refresh "reviews")}}
+<main class="page cp" data-cp data-level="{{.Level}}" data-base="{{.Base}}"{{if .Panel}} data-autorefresh="60"{{end}}>
+  {{with .Msg}}<div class="callout toast" role="status">{{.}}</div>{{end}}
+  <div class="cp-grid{{if .Panel}} has-panel{{end}}" data-grid>
+    <nav class="cp-levels" aria-label="Levels">
+      <div class="pyrwrap on-{{.Level}}">{{template "pyramid" .Tiers}}</div>
+      <div class="cp-side">
+        <a class="spend" href="/stats" title="Spend, from the stats page"><span>Spent today <b>{{money .SpentToday}}</b></span><span>7 days <b>{{money .SpentWeek}}</b></span></a>
+        <p class="policy">PRs where your review is requested directly. {{if .AutoPost}}Confirmed findings at {{.Threshold}}% certainty or more and of {{.AutoPost}} severity post on their own; {{with .Held}}findings of {{.}} severity, {{end}}design concerns and every approval wait for you here.{{else}}Nothing posts on its own: every finding and every approval waits for you here.{{end}}</p>
       </div>
-      <div class="tkside">
-        <div class="insp"><span class="il">SCORE</span><b>{{$c.Score}}<i>/100</i></b><small>reviewed</small></div>
-        <a class="tkgh" href="{{.URL}}" target="_blank" rel="noopener" title="Open the PR on GitHub">{{template "i-github"}}<span>GitHub</span></a>
+    </nav>
+
+    <section class="cp-list glass" aria-labelledby="list-h"{{if eq .Level "needs"}} data-inbox{{end}}>
+      <div class="lhead"><h1 id="list-h">{{.ListTitle}}</h1><span class="sub">{{.ListSub}}</span>
+        {{if and (eq .Level "stuck") (gt .Failed 1)}}<form class="tail" method="post" action="/retry"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Base}}"><button class="btn small">Retry all {{.Failed}}</button></form>{{end}}
+        {{if eq .Level "handled"}}<a class="tail" href="/history">All reviews</a>{{end}}</div>
+      {{if .Rows}}<div class="lcols" aria-hidden="true">{{range $i, $h := .Heads}}<span{{if or (eq $i 2) (eq $i 3)}} class="col-wide"{{end}}>{{$h}}</span>{{end}}</div>{{end}}
+      <div class="lrows"{{if eq .Level "progress"}} data-running-all{{end}}>
+        {{range .Rows}}{{template "lrow" (dict "R" . "Token" $.Token "Base" $.Base "AutoReview" $.AutoReview)}}{{else}}<p class="lempty">{{.Empty}}</p>{{end}}
       </div>
-    </div>
-    <div class="detail" hidden>
-      {{template "d-score" $c}}
-      {{if .Pending}}<div class="dfindings">{{range .Pending}}<div class="dfinding">
-        <div class="fhd"><span class="chip sev-{{.Severity}}">{{.Agent}} · {{.Severity}}</span><span class="loc">{{.Path}}:{{.Line}}</span>{{if .Confidence}}<span class="loc">{{.Confidence}}% sure</span>{{end}}</div>
-        <p class="fnote">{{.Comment}}</p></div>{{end}}</div>
-      <a class="btn out small dmore" href="/r/{{.ID}}">Open full review with diffs →</a>
-      {{else}}<div class="dclean"><span class="ck">✓</span>The reviewers found nothing to post. Safe to approve.</div>{{end}}
-    </div>
-    <div class="tkacts">
-      <button class="btn sub" type="button" data-act="review">Review<span class="caret">▾</span></button>
-      <span class="spacer"></span>
-      {{if eq $c.Band "red"}}<a class="btn hero" href="/r/{{.ID}}">{{if .Pending}}Review {{len .Pending}} →{{else}}Open review →{{end}}</a>{{else if .Pending}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$tok}}">{{range .Pending}}<input type="hidden" name="f_{{.ID}}" value="on">{{end}}<button class="btn hero" name="action" value="post">Agree &amp; post {{len .Pending}}</button></form>{{else}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$tok}}"><button class="btn hero" name="action" value="approve">Approve</button></form>{{end}}
-    </div>
+      <div class="lfoot">
+        {{if eq .Level "needs"}}{{with .ClosedOut}}<details class="closedout"><summary class="sub">{{plural (len .) "review" "reviews"}} no longer waiting for you: merged or closed on GitHub before you decided</summary>
+          <ul>{{range .}}<li>{{template "pr-icon" .PR}}<a href="/r/{{.ID}}">{{.Title}}</a>
+            <span class="sub"><span class="mono">{{repoName .Repo}}#{{.Number}}</span> · {{prTitle .PR}}</span></li>{{end}}</ul></details>{{end}}{{end}}
+        {{if eq .Level "stuck"}}{{if .Failed}}<p class="fine">A retry reviews the PR's latest commit, the same way the failed attempt would have.</p>{{end}}{{end}}
+        <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> next PR · <kbd>1</kbd>–<kbd>4</kbd> switch level · <kbd>Esc</kbd> closes the panel</p>
+      </div>
+    </section>
+
+    <aside class="sp glass" id="sp" aria-label="Pull request"{{if not .Panel}} hidden{{end}}>{{with .Panel}}{{template "panel" .}}{{end}}</aside>
   </div>
-</article>{{end}}{{end}}
-
-{{define "index"}}{{template "head" (page .Title 60 "reviews")}}
-<main class="page">
-  {{with .Msg}}<div class="callout">{{.}}</div>{{end}}
-  <div class="pagehead">
-    <div class="intro">
-      <h1>Reviews</h1>
-      <p class="lede">PRs where your review is requested directly. {{if .AutoPost}}Confirmed findings at {{.Threshold}}% certainty or more and of {{.AutoPost}} severity post on their own; {{with .Held}}findings of {{.}} severity, {{end}}design concerns and every approval wait for you here.{{else}}Nothing posts on its own: every finding and every approval waits for you here.{{end}}</p>
-    </div>
-    <a class="spend" href="/stats"><span>Spent today <b>{{money .SpentToday}}</b></span><span>7 days <b>{{money .SpentWeek}}</b></span></a>
-  </div>
-
-  <section class="sect dispatch" aria-labelledby="needs">
-    <h2 id="needs" class="vh">Needs you{{with .Waiting}} ({{len .}}){{end}}</h2>
-    <div class="inbar"><span class="seglabel">View:</span>
-      <button class="segbtn" id="m-scroll" data-view="scroll" aria-pressed="true" title="Scrolling list">Scroll</button>
-      <button class="segbtn" id="m-swipe" data-view="swipe" aria-pressed="false" title="One card at a time">Swipe</button>
-      <div class="infowrap" id="scoreinfo">
-        <button class="infobtn" id="scoreinfo-btn" aria-label="How the score works" aria-expanded="false">i</button>
-        <div class="infopop" role="tooltip">
-          <h4>Score /100</h4>
-          <p>How safe it is to approve <b>without reading it yourself</b>. Higher = safer. It decides which lane a PR lands in.</p>
-          <div class="wt"><span>confidence <i>×0.55</i></span><span>PR risk <i>×0.15</i></span><span>prod risk <i>×0.30</i></span></div>
-          <p>Led by the verifier's <b>confidence</b>, with production risk the heaviest modulator. A high-confidence review stays high unless risk is real. The <b>confidence&nbsp;%</b> pill is just that one input.</p>
-          <div class="bnd"><span class="sw" style="background:var(--green)"></span><b>85–100</b> clears on sight</div>
-          <div class="bnd"><span class="sw" style="background:var(--yellow)"></span><b>45–84</b> glance first</div>
-          <div class="bnd"><span class="sw" style="background:var(--red)"></span><b>under 45</b> needs you</div>
-        </div>
-      </div>
-    </div>
-    {{range .Lanes}}<div class="group">
-      <div class="group-head"><h2><span class="bar"></span>{{.Title}}<span class="gcount {{.Key}}">{{len .Cards}}</span></h2><span class="sub">{{.Sub}}</span></div>
-      <div class="tray">{{range .Cards}}{{template "d-ticket" (dict "C" . "Token" $.Token)}}{{end}}</div>
-      <div class="swbar"><button class="btn sub swlater" type="button">← Later</button><span class="swcount"></span><span class="swhint">drag the card, or use its buttons</span></div>
-    </div>{{else}}<div class="empty">Nothing waiting for you.</div>{{end}}
-    {{with .ClosedOut}}<details class="closedout"><summary class="sub">{{plural (len .) "review" "reviews"}} no longer waiting for you: merged or closed on GitHub before you decided</summary>
-      <ul>{{range .}}<li>{{template "pr-icon" .PR}}<a href="/r/{{.ID}}">{{.Title}}</a>
-        <span class="sub"><span class="mono">{{repoName .Repo}}#{{.Number}}</span> · {{prTitle .PR}}</span></li>{{end}}</ul></details>{{end}}
-  </section>
-
-  <div data-running-all>{{if .Active}}<section class="dispatch runsect" id="running" aria-labelledby="running-h">
-    <h2 id="running-h" class="vh">Running</h2>
-    <div class="line">
-      <div class="line-head"><span class="rdot"></span>On the line<span class="n">{{len .Active}}</span><span class="rsub">· Agent-K is reviewing</span></div>
-      <div class="feed">
-        {{range .Active}}<article class="rwork">
-          <div class="rwork-head">
-            <a class="mid" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
-            <a class="rtitle" href="/r/{{.ID}}">{{.Title}}</a>
-            {{if .Deep}}<span class="tag deep">deep</span>{{end}}{{if or .Additions .Deletions}}<span class="mono">+{{.Additions}} −{{.Deletions}}</span>{{end}}{{template "labels" .Labels}}{{template "channel-tag" .Channel}}
-            <span class="rspace"></span>{{if .CostUSD}}<span class="rcost">{{money .CostUSD}} so far</span>{{end}}{{template "gh-pr-small" .URL}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="/"><button class="btn small" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop</button></form>
-          </div>
-          {{template "running-line" .}}
-          {{template "steps" .}}
-        </article>{{end}}
-      </div>
-    </div>
-  </section>{{end}}</div>
-
-  {{if .HeldBack}}<section class="sect" aria-labelledby="held">
-    <div class="sechead"><h2 id="held" class="h2">Held back <span class="count need">{{len .HeldBack}}</span></h2></div>
-    <p class="fine">{{if .AutoReview}}Requested while automatic reviews were off. Start the ones you still want.{{else}}Automatic reviews are off in <a href="/settings#reviewing">Settings</a>, so requests wait here. Start the ones worth your plan.{{end}}</p>
-    {{range .HeldBack}}<article class="card row">
-      <div class="main">
-        <a class="ttl" href="/r/{{.ID}}">{{.Title}}</a>
-        <div class="meta"><a class="mono pr" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
-          <span>by <b>@{{.Author}}</b></span>{{if ne .Source "auto"}}<span>{{.Source}}</span>{{end}}{{with .Tier}}<span class="size {{sizeKind .}}">{{.}}</span>{{end}}
-          <span class="mono">+{{.Additions}} −{{.Deletions}} in {{.Files}} files</span>{{template "labels" .Labels}}<span>{{ago .CreatedAt}}</span></div>
-      </div>
-      <div class="tail">{{template "gh-pr" .URL}}<form method="post" action="/r/{{.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="/">
-        <button class="btn primary small" name="action" value="start">Start review</button></form></div>
-    </article>{{end}}
-  </section>{{end}}
-
-  {{if .Failed}}<section class="sect" aria-labelledby="failed">
-    <div class="sechead"><h2 id="failed" class="h2">Failed · last 7 days</h2>
-      {{if gt (len .Failed) 1}}<form method="post" action="/retry"><input type="hidden" name="csrf" value="{{.Token}}"><button class="btn small">Retry all {{len .Failed}}</button></form>{{end}}</div>
-    {{range .Failed}}<article class="card row failed">{{template "icon-alert"}}
-      <div class="main">
-        <a class="ttl" href="/r/{{.ID}}">{{.Title}}</a>
-        <div class="meta"><a class="mono pr" href="{{timeline .Repo .Number}}" title="{{.Repo}}: every review of this PR">{{repoName .Repo}}#{{.Number}}</a>
-          <span class="mono err">{{clip .Error}}</span><span>{{ago .FinishedAt}}</span></div>
-      </div>
-      <div class="tail">{{template "gh-pr" .URL}}<form method="post" action="/retry"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="id" value="{{.ID}}">
-        <button class="btn small icon">{{template "i-retry"}}Retry</button></form></div>
-    </article>{{end}}
-    <p class="fine">A retry reviews the PR's latest commit, the same way the failed attempt would have.</p>
-  </section>{{end}}
-
-  <section class="sect" aria-labelledby="recent">
-    <div class="sechead"><h2 id="recent" class="h2">Recent</h2><a href="/history">All reviews</a></div>
-    {{if .Recent}}{{template "review-table" .Recent}}{{else}}<div class="empty">No reviews yet.</div>{{end}}
-  </section>
 </main>
-<script src="/dispatch.js" defer></script><script src="/fresh.js" defer></script>
+<script src="/fresh.js" defer></script>
 {{template "foot"}}{{end}}
+
+{{define "pyramid"}}<div class="pyr">{{range $i, $t := .}}<a class="tier t{{$i}} {{$t.Key}}{{if $t.On}} on{{end}}{{if $t.Hot}} hot{{end}}" href="{{$t.Href}}" data-level="{{$t.Key}}"{{if $t.On}} aria-current="page"{{end}}>
+  <span class="tl1"><b class="n">{{$t.Count}}</b><span class="lb">{{$t.Label}}</span></span><span class="tl2">{{$t.Sub}}</span></a>{{end}}</div>{{end}}
+
+{{define "lrow"}}{{$r := .R}}{{with $r.Group}}<div class="lgroup">{{if eq . "Held back"}}<h2 id="held" class="h2">Held back <span class="count need">{{$r.GroupN}}</span></h2>
+    <p class="fine">{{if $.AutoReview}}Requested while automatic reviews were off. Start the ones you still want.{{else}}Automatic reviews are off in <a href="/settings#reviewing">Settings</a>, so requests wait here. Start the ones worth your plan.{{end}}</p>
+  {{else if eq . "Failed · last 7 days"}}<h2 id="failed" class="h2">Failed · last 7 days <span class="count">{{$r.GroupN}}</span></h2>
+  {{else}}<h2 class="h2">{{.}} <span class="count">{{$r.GroupN}}</span></h2>{{end}}</div>{{end}}<div class="lrow{{if $r.On}} on{{end}}" data-id="{{$r.ID}}"{{if eq $r.Status "awaiting_you"}} data-waiting{{end}}>
+  {{if or (eq $r.Status "running") (eq $r.Status "queued")}}<span class="c-score none" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"></circle>{{if eq $r.Status "running"}}<circle class="spinarc" cx="11" cy="11" r="9" fill="none" stroke="#5ee6ff" stroke-width="2" stroke-linecap="round" stroke-dasharray="14 57"></circle>{{end}}</svg></span>
+  {{else}}<span class="c-score {{if ge $r.Score 0}}{{$r.Band}}{{else}}none{{end}}">{{if ge $r.Score 0}}{{$r.Score}}{{else}}—{{end}}</span>{{end}}
+  <span class="c-pr"><a class="ttl" href="{{$r.Href}}"{{if $r.On}} aria-current="true"{{end}}>{{$r.Title}}</a>
+    <span class="ref"><a class="mono" href="{{timeline $r.Repo $r.Number}}" title="{{$r.Repo}}: every review of this PR">{{repoName $r.Repo}}#{{$r.Number}}</a>{{template "labels" $r.Labels}}{{template "channel-tag" $r.Channel}}{{with iteration $r.Review}}<span>{{.}}</span>{{end}}{{if $r.Deep}}<span class="tag deep">deep</span>{{end}}{{if eq $r.Status "failed"}}<span class="mono err">{{clip $r.Error}}</span>{{end}}</span></span>
+  <span class="c-author col-wide">@{{$r.Author}}</span>
+  <span class="c-size col-wide"><span class="mono">+{{$r.Additions}} −{{$r.Deletions}}</span></span>
+  <span class="c-need {{$r.Kind}}">{{if or (eq $r.Status "running") (eq $r.Status "queued")}}{{template "running-line" $r.Review}}
+      <form method="post" action="/r/{{$r.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="{{$.Base}}"><button class="btn tiny danger" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop</button></form>
+    {{else}}<span class="nl"><span class="dot {{$r.Kind}}"></span><span>{{$r.Need}}</span></span>
+      {{if eq $r.Status "held"}}<form method="post" action="/r/{{$r.ID}}"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="back" value="{{$.Base}}"><button class="btn tiny" name="action" value="start">Start review</button></form>{{end}}
+      {{if eq $r.Status "failed"}}<form method="post" action="/retry"><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="back" value="{{$.Base}}"><button class="btn tiny icon">{{template "i-retry"}}Retry</button></form>{{end}}{{end}}</span>
+  <span class="c-when">{{$r.When}}</span>
+</div>{{end}}
+
+{{define "panel"}}<div class="sp-in" data-panel data-id="{{.R.ID}}" data-state="{{.State}}">
+  <div class="sp-top">
+    <a class="mono sub" href="{{timeline .R.Repo .R.Number}}" title="Every review of this PR">{{repoName .R.Repo}}#{{.R.Number}}</a>
+    {{with .R.URL}}<a class="glink" href="{{.}}" target="_blank" rel="noopener">{{template "i-github"}}GitHub{{template "i-ext"}}<span class="vh"> (opens in a new tab)</span></a>{{end}}
+    <span class="grow"></span>
+    {{if .Pos}}<span class="fine">{{.Pos}} of {{.Total}}</span>{{end}}
+    {{if .Prev}}<a class="sp-nav" href="{{.Prev}}" data-step="-1" aria-label="Previous pull request">↑</a>{{else}}<span class="sp-nav" aria-hidden="true">↑</span>{{end}}
+    {{if .Next}}<a class="sp-nav" href="{{.Next}}" data-step="1" aria-label="Next pull request">↓</a>{{else}}<span class="sp-nav" aria-hidden="true">↓</span>{{end}}
+    <a class="sp-nav" href="{{.Close}}" data-close aria-label="Close the panel">×</a>
+  </div>
+  <div class="sp-head">
+    <div class="grow"><h2 class="sp-title">{{template "pr-icon" .R.PR}}{{.R.Title}}</h2>
+      <p>by @{{.R.Author}} · {{(outcome .R).Text}}{{with .R.FinishedAt}}{{if not .IsZero}} · {{ago .}}{{end}}{{end}}{{if .R.DryRun}} · dry run: nothing goes to GitHub{{end}}</p></div>
+    {{if .Scored}}<a class="sp-score {{.C.Band}}" href="#sp-why" title="Score {{.C.Score}}/100: why"><svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><circle class="track" cx="23" cy="23" r="20"></circle><circle class="arc" cx="23" cy="23" r="20" stroke-dasharray="{{ring .C.Score 20}}" transform="rotate(-90 23 23)"></circle></svg><b>{{.C.Score}}</b></a>{{end}}
+  </div>
+
+  {{template "panel-move" .}}
+
+  <details class="fold" open><summary>Timeline<span class="sum">{{plural (len .Events) "step" "steps"}}</span></summary>
+    <ol class="tl">{{range .Events}}<li class="{{.Kind}}"><span class="t">{{.At}}</span><span class="d"></span><span class="x">{{.Text}}</span></li>{{end}}</ol></details>
+  {{if .Scored}}<details class="fold" id="sp-why"><summary>Why this score<span class="sum">{{.C.Score}} · {{if eq .C.Band "green"}}clears on sight{{else if eq .C.Band "amber"}}glance first{{else}}needs your eyes{{end}}</span></summary>
+    <div>{{template "d-score" .C}}{{template "approval" .R}}</div></details>{{end}}
+  <details class="fold"><summary>Details<span class="sum">@{{.R.Author}} · +{{.R.Additions}} −{{.R.Deletions}} · {{plural .R.Files "file" "files"}}</span></summary>
+    <div><dl class="sp-facts">{{range .Facts}}<dt>{{.Label}}</dt><dd>{{if eq .Label "Labels"}}{{template "labels" $.R.Labels}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl></div></details>
+  {{if .Runs}}<details class="fold"><summary>How it was reviewed<span class="sum">{{plural (len .Runs) "run" "runs"}} · {{money .RunCost}}</span></summary>
+    <div class="sp-runs">{{range .Runs}}<div><span><b>{{.Agent}}</b> <span class="m">{{.Model}}</span></span>{{template "run-result" .}}<span class="m">{{dur .Duration}} · {{money .CostUSD}}</span></div>{{end}}</div></details>{{end}}
+  {{with .R.About}}<details class="fold"><summary>About this PR<span class="sum">what it changes and why</span></summary><div><p>{{ticks .}}</p></div></details>{{end}}
+  <a class="btn small out" href="{{.Full}}">Open the full review</a>
+</div>{{end}}
+
+{{define "panel-move"}}{{if eq .State "decide"}}<form class="move edge-{{.Move.Edge}}" method="post" action="/r/{{.R.ID}}" data-move>
+  <input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="then" value="{{.Then}}">
+  {{if .Confirm}}<input type="hidden" name="anyway" value="1">{{end}}
+  {{/* Enter in a checkbox submits the form with its first working button: this one does nothing (see TestEnterDoesNotPost). */}}
+  <button type="submit" formmethod="dialog" hidden tabindex="-1" aria-hidden="true"></button>
+  <h3>{{.Move.Title}}</h3>
+  {{with .Move.Text}}<p>{{ticks .}}</p>{{end}}
+  {{if or .Pending .Design}}
+    <div class="step"><span class="num">1</span>Choose what to post<span class="grow"></span><span class="fine" data-picked>{{len .Pending}} of {{add (len .Pending) (len .Design)}} ticked</span></div>
+    {{range .Pending}}<label class="pf"><input type="checkbox" name="f_{{.ID}}" checked>
+      <span class="pt"><span class="ph"><span class="sev {{.Severity}}">{{.Severity}}</span><b>{{.Title}}</b></span><span class="px">{{ticks .Comment}}</span>
+        <span class="pm">{{with .Path}}<span class="mono">{{.}}{{end}}{{if .Path}}:{{.Line}}</span> · {{end}}{{.Agent}}{{if .Confidence}} · {{.Confidence}}% certain{{end}}</span></span></label>{{end}}
+    {{range .Design}}<label class="pf"><input type="checkbox" name="f_{{.ID}}">
+      <span class="pt"><span class="ph"><span class="sev design">design</span><b>{{.Title}}</b></span><span class="px">{{ticks .Comment}}</span>
+        <span class="pm">{{.Agent}}{{if .Confidence}} · {{.Confidence}}% sure{{end}}</span><span class="pn">A design question goes out only if you tick it, in the review body.</span></span></label>{{end}}
+    <div class="step"><span class="num">2</span>Send it</div>
+  {{end}}
+  {{if .Auto}}<p class="fine">The bot already posted {{plural .Auto "finding" "findings"}} on its own.</p>{{end}}
+  {{if .Remind}}<p class="fine">{{plural .Remind "finding" "findings"}} posted earlier {{if eq .Remind 1}}is{{else}}are{{end}} still open: remind the author on <a href="{{.Full}}">the full review</a>.</p>{{end}}
+  {{if .Confirm}}<div class="callout warn">High findings posted earlier are still open. Click approve again to approve anyway.</div>{{end}}
+  <div class="acts">
+    {{if .Incomplete}}<button class="btn primary" name="action" value="rereview">{{template "i-retry"}}Re-review</button>
+      <button class="btn ghost" name="action" value="approve" disabled>Approve</button>
+    {{else if or .Pending .Design}}
+      <button class="btn{{if .Pending}} primary{{else}} out{{end}}" name="action" value="post_approve" data-act="pa">{{if .Pending}}Post {{len .Pending}} &amp; approve{{else}}Post ticked &amp; approve{{end}}</button>
+      <button class="btn out" name="action" value="post" data-act="p">{{if .Pending}}Post {{len .Pending}}, don’t approve{{else}}Post ticked only{{end}}</button>
+      <button class="btn{{if .Pending}} ghost{{else}} primary{{end}}" name="action" value="approve" data-act="a">Approve without posting</button>
+    {{else}}<button class="btn primary" name="action" value="approve">Approve</button>{{end}}
+    <button class="btn ghost" name="action" value="skip" title="Leave this review as it is">Skip</button>
+  </div>
+  {{if .ApproveText}}<p class="fine">Approving says “{{.ApproveText}}” the first time.</p>{{end}}
+  <details class="more"><summary>Other options</summary><div>
+    <button class="btn small" name="action" value="rereview" title="Review it again at its latest commit">{{template "i-retry"}}Re-review</button>
+    <button class="btn small deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button>
+    <button class="btn small danger" name="action" value="ignore" title="Ignore this PR from now on">Ignore PR</button>
+    <a class="btn small out" href="{{.Full}}">Edit comments or remind on the full review</a></div></details>
+</form>
+{{else}}<div class="move edge-{{.Move.Edge}}">
+  <h3>{{.Move.Title}}</h3>
+  {{with .Move.Text}}<p>{{ticks .}}</p>{{end}}
+  {{if or (eq .State "running") (eq .State "queued")}}{{template "running-line" .R}}{{template "steps" .R}}{{end}}
+  <div class="acts">
+    {{if eq .State "held"}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="then" value="{{.Then}}">
+      <button class="btn primary" name="action" value="start" title="Review it now, at its latest commit">Start review</button></form>{{end}}
+    {{if eq .State "failed"}}<form method="post" action="/retry"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="id" value="{{.R.ID}}"><input type="hidden" name="back" value="{{.Then}}">
+      <button class="btn primary">{{template "i-retry"}}Retry</button></form>
+      <form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="then" value="{{.Then}}">
+      <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></form>{{end}}
+    {{if or (eq .State "running") (eq .State "queued")}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="then" value="{{.Then}}">
+      <button class="btn danger" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop review</button></form>{{end}}
+    {{if eq .State "done"}}{{with .R.URL}}<a class="btn primary" href="{{.}}" target="_blank" rel="noopener">{{template "i-github"}}Open on GitHub{{template "i-ext"}}</a>{{end}}
+      <form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="then" value="{{.Then}}">
+      <button class="btn" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>
+      <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></form>{{end}}
+  </div>
+</div>{{end}}{{end}}
 
 {{define "crumb-root"}}{{if eq . "history"}}<a href="/history">History</a>{{else}}<a href="/">Reviews</a>{{end}} <span aria-hidden="true">/</span>{{end}}
 
@@ -879,7 +991,7 @@
       {{if .R.DryRun}}<span class="tag">dry run: nothing goes to GitHub</span>{{end}}</div>
   </div>
 
-  {{if .R.Approval}}<div class="dispatch detailscore">
+  {{if .R.Approval}}<div class="detailscore">
     <div class="scores">
       <span class="spill {{.R.ConfBand}}"><span class="pl">confidence</span>{{.R.Approval}}%</span>
       {{if ge .R.PRRisk 0}}<span class="spill {{.R.PRBand}}"><span class="pl">PR risk</span>{{.R.PRRisk}}/10</span><span class="spill {{.R.ProdBand}}"><span class="pl">prod risk</span>{{.R.ProdRisk}}/10</span>{{end}}
@@ -1067,6 +1179,17 @@
       <b>{{pct .WeekUsage}}</b> of the week (resets {{.WeekResets.Local.Format "Mon 15:04"}}), read {{ago .UsageSeen}}.
       Reviews get cheaper from {{.SaveAt}}% and cheapest from {{.MinAt}}%.</p>{{end}}</div></div>
 
+  <section class="sect" aria-labelledby="glance"><h2 id="glance" class="h2">Where the week's reviews ended up</h2>
+    <div class="hud">
+      <div class="pyr" style="width: 300px; max-width: 100%">{{range $i, $m := .Mix}}<div class="tier t{{$i}} {{$m.Kind}}" title="{{$m.Sub}}">
+        <span class="tl1"><b class="n">{{$m.Count}}</b><span class="lb">{{$m.Label}}</span></span><span class="tl2">{{$m.Sub}}</span></div>{{end}}</div>
+      {{with .Rings}}<div class="rings">{{range .}}<div class="ringv {{.Kind}}"><svg viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="34"></circle>
+        <circle class="arc" cx="40" cy="40" r="34" stroke-dasharray="{{.Dash}}" transform="rotate(-90 40 40)"></circle></svg><b>{{.Value}}</b>
+        <span class="l">{{.Label}}</span><span class="s">{{.Sub}}</span></div>{{end}}</div>{{end}}
+    </div>
+    <p class="fine">{{plural .MixTotal "review" "reviews"}} in the last 7 days, dry runs left out, each counted once where it ended: the narrow top is what needed a person, the wide base what the bot approved on its own. A review a re-review replaced counts as the re-review.</p>
+  </section>
+
   <section class="sect" aria-labelledby="week"><h2 id="week" class="h2">Last 7 days</h2>
     <div class="tiles">
       <div class="card tile"><div class="l">Reviews</div><div class="v">{{.Week.Reviews}}</div><div class="all">{{.Week.PRs}} PRs · all time {{.All.Reviews}}</div></div>
@@ -1150,7 +1273,7 @@
 {{template "foot"}}{{end}}
 
 {{define "history"}}{{template "head" (page "History · personal-review-bot" 0 "history")}}
-<main class="page">
+<main class="page wide">
   <div class="pagehead"><div class="intro"><h1>History</h1><p class="lede">{{.Total}} review(s){{if gt .Pages 1}} · page {{.Page}} of {{.Pages}}{{end}}</p></div>
     <form class="filters" method="get" action="/history">
       <select name="repo" aria-label="Repo"><option value="">all repos</option>{{range .Repos}}<option value="{{.}}"{{if eq . $.F.Repo}} selected{{end}}>{{repoName .}}</option>{{end}}</select>
@@ -1159,11 +1282,14 @@
       <select name="pr" aria-label="PR on GitHub"><option value="">any PR</option>{{range .PRStates}}<option value="{{.}}"{{if eq . $.F.PR}} selected{{end}}>{{prLabel .}}</option>{{end}}</select>
       <button class="btn">Filter</button>{{if or .F.Repo .F.Author .F.Status .F.PR}}<a href="/history">clear</a>{{end}}
     </form></div>
-  <section class="sect" aria-label="Reviews">
-    {{if .Reviews}}{{template "review-table" .Reviews}}{{else}}<div class="empty">No reviews match.</div>{{end}}
-    <div class="pager"><span>{{with .Newer}}<a href="{{.}}">← Newer</a>{{end}}</span><span>{{with .Older}}<a href="{{.}}">Older →</a>{{end}}</span></div>
-  </section>
-  <section class="sect" aria-labelledby="ignored"><h2 id="ignored" class="h2">Ignored PRs</h2>
+  <div class="hgrid{{if .Panel}} has-panel{{end}}">
+    <section class="sect" aria-label="Reviews">
+      {{if .Reviews}}{{template "review-table" (dict "Rows" .Reviews "Open" .OpenID)}}{{else}}<div class="empty">No reviews match.</div>{{end}}
+      <div class="pager"><span>{{with .Newer}}<a href="{{.}}">← Newer</a>{{end}}</span><span>{{with .Older}}<a href="{{.}}">Older →</a>{{end}}</span></div>
+    </section>
+    <aside class="sp glass" id="sp" aria-label="Review"{{if not .Panel}} hidden{{end}}>{{with .Panel}}{{template "panel" .}}{{end}}</aside>
+  </div>
+  <details class="sect ignored"><summary><h2 id="ignored" class="h2">Ignored PRs <span class="count">{{len .Ignored}}</span></h2></summary>
     {{range .Ignored}}<article class="card row"><div class="main"><a class="ttl" href="{{timeline .Repo .Number}}">{{.Title}}</a>
       <div class="meta"><span class="mono pr">{{.Repo}}#{{.Number}}</span><span>by @{{.Author}}</span></div></div>
       <form method="post" action="/unignore"><input type="hidden" name="csrf" value="{{$.Token}}">
@@ -1171,7 +1297,7 @@
         <input type="hidden" name="back" value="/history"><button class="btn">Un-ignore</button></form></article>
     {{else}}<div class="empty">No ignored PRs. "Ignore PR" on a review adds one.</div>{{end}}
     <p class="fine">An un-ignored PR is reviewed again on its next re-request or new commits.</p>
-  </section>
+  </details>
 </main>
 {{template "foot"}}{{end}}
 
@@ -1225,7 +1351,7 @@
   <nav class="set-nav" aria-label="Settings sections">
     <a href="#account">Account<span class="n"></span></a>
     <a href="#reviewing">What it reviews<span class="n" data-changes-for="reviewing"></span></a>
-    <a href="#posting">What goes out<span class="n" data-changes-for="posting"></span></a>
+    <a href="#posting" class="yours">What goes out<span class="n" data-changes-for="posting"></span></a>
     <a href="#cost">Cost and limits<span class="n" data-changes-for="cost"></span></a>
     <a href="#reviewers">Reviewers<span class="n" data-changes-for="reviewers"></span></a>
     <a href="#prompts">Prompts and notes<span class="n" data-changes-for="prompts"></span></a>
@@ -1287,11 +1413,11 @@
     </div>{{end}}
   </section>
 
-  <section class="set" id="posting" aria-labelledby="h-posting">
+  <section class="set yours" id="posting" aria-labelledby="h-posting">
     <div class="hd"><h2 id="h-posting">What goes out under your name</h2>
       <p class="desc">What the bot posts without asking you first. Design concerns always wait for you; an approval does too, unless it scores {{$.AutoApproveAt}}/100 or more with nothing to post and "Approve on its own" is on.</p></div>
     {{with index .F "AUTO_POST"}}<div class="srow" data-row data-label="Post on its own">
-      <div class="what"><span class="slabel"><span id="l-AUTO_POST">Post on its own</span>{{template "changed" .}}</span>
+      <div class="what"><span class="slabel"><span id="l-AUTO_POST">Post on its own</span><span class="pill name">Under your name</span>{{template "changed" .}}</span>
         <p class="desc">Confirmed findings of these severities are posted without asking. The rest wait for you on the review.</p></div>
       <div class="ctl">{{$s := .}}{{if not .Env}}<input type="hidden" name="AUTO_POST" value="">{{end}}
         <div class="togs" role="group" aria-labelledby="l-AUTO_POST">{{range $.Sevs}}<label class="tog">{{template "i-tick"}}<input type="checkbox" name="AUTO_POST" value="{{.Value}}"{{if .On}} checked{{end}}{{if $s.Env}} disabled{{end}}>{{.Label}}</label>{{end}}</div>
@@ -1307,7 +1433,7 @@
         <output for="s-THRESHOLD" data-out="THRESHOLD">{{.Value}}%</output></div>{{template "set-note" .}}</div>
     </div>{{end}}
     {{with index .F "AUTO_APPROVE"}}<div class="srow" data-row data-label="Approve on its own">
-      <div class="what"><span class="slabel"><span id="l-AUTO_APPROVE">Approve on its own</span>{{template "changed" .}}</span>
+      <div class="what"><span class="slabel"><span id="l-AUTO_APPROVE">Approve on its own</span><span class="pill name">Under your name</span>{{template "changed" .}}</span>
         <p class="desc">Approves a PR without asking, strictly when its review scores at least {{$.AutoApproveAt}}/100 with both risks rated, nothing was posted or is left for you, and every reviewer and check ran. One last look first: the PR must still be open, not a draft, at the commit reviewed. Anything else waits for you.</p></div>
       <div class="ctl">{{template "switch" .}}{{template "set-note" .}}</div>
     </div>{{end}}
@@ -1396,6 +1522,13 @@
 
   <section class="set" id="page" aria-labelledby="h-page">
     <div class="hd"><h2 id="h-page">This page</h2></div>
+    <div class="srow">
+      <div class="what"><span class="slabel"><span id="l-bg">Background</span></span>
+        <p class="desc">Deep space drifts slowly behind the page; Stars only leaves out the floor and the rings; Flat holds still. Kept in this browser only: it isn't one of the bot's settings, and Save changes doesn't send it.</p></div>
+      <div class="ctl"><div class="seg" role="radiogroup" aria-labelledby="l-bg" data-bg-choice>
+        <label><input type="radio" name="prb-bg" form="prb-bg-local" data-bg="deep">Deep space</label><label><input type="radio" name="prb-bg" form="prb-bg-local" data-bg="stars">Stars only</label><label><input type="radio" name="prb-bg" form="prb-bg-local" data-bg="flat">Flat</label></div>
+        <span class="hint">It also holds still when your system asks for reduced motion.</span></div>
+    </div>
     {{with index .F "SHOW_LABELS"}}<div class="srow" data-row data-label="PR labels to show">
       <div class="what"><span class="slabel"><label for="s-SHOW_LABELS">PR labels to show</label>{{template "changed" .}}</span>
         <p class="desc">Labels starting with these show in a column of the lists and on a review, coloured by the level they end in. Separate them with commas.</p></div>

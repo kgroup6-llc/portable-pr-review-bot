@@ -405,8 +405,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.renderSettings(w, http.StatusUnprocessableEntity, p)
 		return
 	}
+	// A switch in the bar saves one setting and comes back to the page it was flipped on.
+	back := localPath(r.PostFormValue("back"), "/settings")
 	if len(changed) == 0 {
-		http.Redirect(w, r, "/settings?msg="+url.QueryEscape("Nothing to save: it was all as it is."), http.StatusSeeOther)
+		http.Redirect(w, r, withMsg(back, "Nothing to save: it was all as it is."), http.StatusSeeOther)
 		return
 	}
 
@@ -452,7 +454,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		msg += " The page moves to " + strings.Replace("http://"+form["ADDR"], "127.0.0.1", "localhost", 1) +
 			" once the bot restarts."
 	}
-	http.Redirect(w, r, "/settings?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 }
 
 // apply has the running bot use the settings as saved. What applies only at start stays as it started: the address

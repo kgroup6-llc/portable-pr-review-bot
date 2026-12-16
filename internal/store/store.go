@@ -504,6 +504,21 @@ func (s *Store) AwaitingYou() ([]Review, error) {
 	return s.queryReviews(`WHERE status = ? ORDER BY id DESC`, AwaitingYou)
 }
 
+// Handled returns the reviews that ended since the given time with nothing left to do: decided by you, approved or
+// posted by the bot, skipped, stopped, or closed out because the PR was merged or closed first. Newest first. Reviews a
+// re-review replaced are left out (the re-review stands for them), and so are failed and held ones, which still want
+// something.
+func (s *Store) Handled(since time.Time) ([]Review, error) {
+	return s.queryReviews(`WHERE status IN (?, ?) AND finished_at >= ? AND decision NOT LIKE 'superseded%'
+	  ORDER BY finished_at DESC, id DESC`, Done, Ignored, since.UTC().Format(time.RFC3339))
+}
+
+// Since returns the reviews created since the given time, dry runs left out, newest first: what the stats page sorts
+// into where each review ended up.
+func (s *Store) Since(t time.Time) ([]Review, error) {
+	return s.queryReviews(`WHERE created_at >= ? AND dry_run = 0 ORDER BY id DESC`, t.UTC().Format(time.RFC3339))
+}
+
 // Failures returns the PRs whose latest review failed since the given time, newest first: the ones worth retrying.
 // Ignored PRs, PRs since merged or closed, and dry runs are left out.
 func (s *Store) Failures(since time.Time) ([]Review, error) {
