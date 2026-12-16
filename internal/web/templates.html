@@ -8,7 +8,7 @@
   /* The control panel: one dark ground with a deep-space background behind glass panels. Text comes in three
      brightnesses (--text for what you act on, --t2 for content, --sub and --dim for what you can skip), all at least
      4.5:1 on the panels; one cyan accent marks what is live or clear, amber what needs you, red what failed. */
-  :root { --base:#05080c; --crust:#03060a; --mantle:rgba(10,15,22,.74); --glass:rgba(8,12,18,.62);
+  :root { --base:#05080c; --crust:#03060a; --mantle:rgba(10,15,22,.74); --glass:rgba(8,12,18,.84);
           --s0:rgba(255,255,255,.06); --s1:rgba(255,255,255,.11); --s2:rgba(255,255,255,.2);
           --text:#f2f8fc; --t2:#b9c7d2; --sub:#8593a0; --dim:#6f7d8a;
           --accent:#5ee6ff; --blue:#5ee6ff; --lav:#a8f0ff; --green:#5fd8a3; --red:#ff5d6c; --peach:#ffb547; --yellow:#ffb547;
@@ -47,17 +47,10 @@
   .space .ring1 { inset: 0; } .space .ring3 { inset: 170px; animation-duration: 60s; border-color: rgba(94,230,255,.1); }
   .space .moon { position: absolute; top: -3px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
   @keyframes prbOrbit { from { transform: rotateX(74deg) rotateY(-14deg) rotateZ(0deg); } to { transform: rotateX(74deg) rotateY(-14deg) rotateZ(360deg); } }
-  .space .floor { position: absolute; left: -50%; right: -50%; top: 42vh; bottom: 0; overflow: hidden; perspective: 300px; perspective-origin: 50% 0;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 38%, #000 80%, rgba(0,0,0,.55) 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 38%, #000 80%, rgba(0,0,0,.55) 100%); }
-  .space .plane { position: absolute; left: 0; right: 0; bottom: 0; height: 3200px; transform-origin: 50% 100%; background-size: 64px 64px; background-position: 50% 100%;
-    background-image: linear-gradient(rgba(94,230,255,.3) 1px, transparent 1px), linear-gradient(90deg, rgba(94,230,255,.3) 1px, transparent 1px);
-    animation: prbFloor 5s linear infinite; will-change: transform; }
-  @keyframes prbFloor { from { transform: rotateX(86deg) translate3d(0,0,0); } to { transform: rotateX(86deg) translate3d(0,64px,0); } }
   .space .horizon { position: absolute; left: 0; right: 0; top: 42vh; height: 1px; background: linear-gradient(90deg, transparent, rgba(94,230,255,.45) 30%, rgba(94,230,255,.45) 70%, transparent);
     box-shadow: 0 0 22px 2px rgba(94,230,255,.22); }
   .space .hglow { position: absolute; left: 0; right: 0; top: calc(42vh - 140px); height: 140px; background: radial-gradient(ellipse 50% 100% at 50% 100%, rgba(94,230,255,.08), transparent); }
-  html[data-bg="stars"] .space .orbit, html[data-bg="stars"] .space .floor, html[data-bg="stars"] .space .horizon, html[data-bg="stars"] .space .hglow { display: none; }
+  html[data-bg="stars"] .space .orbit, html[data-bg="stars"] .space .horizon, html[data-bg="stars"] .space .hglow { display: none; }
   html[data-bg="flat"] .space > * { display: none; }
   html[data-bg="flat"] .space { background-image: linear-gradient(rgba(94,230,255,.03) 1px, transparent 1px), linear-gradient(90deg, rgba(94,230,255,.03) 1px, transparent 1px); background-size: 64px 64px; }
   html[data-still] .space * { animation-play-state: paused !important; }
@@ -68,9 +61,9 @@
   /* The bar stays at the top of the window: clear while you're at the top of the page, a frosted bar once you scroll
      (bar.js sets .stuck). On narrow screens it wraps into rows, so there it scrolls away. */
   .top { position: sticky; top: 0; z-index: 20; background-color: transparent; border-bottom: 1px solid transparent;
-         transition: background-color .3s ease, border-color .3s ease, box-shadow .3s ease, padding .3s ease, -webkit-backdrop-filter .3s ease, backdrop-filter .3s ease; }
-  .top.stuck { padding-top: 6px; padding-bottom: 6px; background-color: rgba(5,8,12,.78); border-bottom-color: var(--s0);
-               box-shadow: 0 10px 30px rgba(0,0,0,.4); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+         transition: background-color .3s ease, border-color .3s ease, box-shadow .3s ease, padding .3s ease; }
+  .top.stuck { padding-top: 6px; padding-bottom: 6px; background-color: rgba(5,8,12,.94); border-bottom-color: var(--s0);
+               box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   html { scroll-padding-top: 120px; }
   @media (max-width: 900px) { .top { position: static; } html { scroll-padding-top: 0; } }
   @media (prefers-reduced-motion: reduce) { .top { transition: none; } }
@@ -469,7 +462,7 @@
   .frow code { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; font: 12px var(--mono); color: var(--sub); }
   .btn.line { background: transparent; border: 1px solid var(--s1); color: var(--t2); } .btn.line:hover { color: var(--text); border-color: var(--s2); }
   .savebar { position: sticky; bottom: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 10px 12px 10px 18px;
-             border-radius: 999px; background: rgba(8,12,18,.9); -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%);
+             border-radius: 999px; background: rgba(8,12,18,.97);
              border: 1px solid rgba(94,230,255,.35); box-shadow: 0 0 24px rgba(94,230,255,.15), 0 12px 32px rgba(0,0,0,.5); }
   .savebar .dot { background: var(--peach); box-shadow: 0 0 8px var(--peach); }
   .savebar .what { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
@@ -543,7 +536,7 @@
   .cp-side { display: flex; flex-direction: column; gap: 6px; padding: 0 6px; }
   .cp-side .spend { padding: 0; justify-content: center; }
   .cp-side .policy { font-size: 11px; color: var(--sub); line-height: 1.5; text-align: center; }
-  .glass { background: var(--glass); border: 1px solid var(--s0); border-radius: 18px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  .glass { background: var(--glass); border: 1px solid var(--s0); border-radius: 18px; 
            box-shadow: 0 30px 80px -30px rgba(0,0,0,.85); }
   .cp-list { padding: 16px 10px 12px; min-width: 0; }
   .cp-list > .lhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 0 12px 14px; }
@@ -672,7 +665,7 @@
   <div class="layer" data-depth="far"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
   <div class="hglow"></div><canvas id="prb-stars"></canvas>
   <div class="layer" data-depth="mid"><div class="orbit"><div class="ring ring1"></div><div class="ring ring2"></div><div class="ring ring3"><span class="moon"></span></div></div></div>
-  <div class="floor" data-depth="floor"><div class="plane"></div></div><div class="horizon"></div>
+  <div class="horizon"></div>
 </div>
 {{template "top" .}}{{end}}
 
