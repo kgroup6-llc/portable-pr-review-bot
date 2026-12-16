@@ -179,13 +179,12 @@
   .btn.primary { border-color: var(--accent); background: rgba(94,230,255,.14); color: var(--text);
                  box-shadow: 0 0 18px rgba(94,230,255,.3), inset 0 0 12px rgba(94,230,255,.12); }
   a.btn.primary:hover { color: var(--text); }
-  .btn.approve { border-color: var(--accent); background: rgba(94,230,255,.14); color: var(--text); box-shadow: 0 0 18px rgba(94,230,255,.3); }
-  .btn.approve-outline { background: transparent; border: 1px solid rgba(94,230,255,.5); color: var(--accent); }
-  .btn.deep { color: var(--mauve); }
+  .acts > form, .grid2 > form { display: contents; } /* the buttons, not their forms, line up in the row */
   .btn.ghost, .btn.quiet { background: transparent; border-color: transparent; color: var(--t2); }
   .btn.ghost:hover, .btn.quiet:hover { color: var(--text); background: var(--s0); }
   .btn.quiet.edge { border: 1px solid var(--s1); }
   .btn.danger { background: transparent; border-color: rgba(255,93,108,.35); color: #ff8a95; }
+  .btn.danger:hover { border-color: rgba(255,93,108,.6); color: #ffb3ba; }
   .btn.big { min-height: 40px; font-size: 14px; } .btn.small { min-height: 32px; padding: 0 13px; font-size: 12px; }
   .btn.tiny { min-height: 28px; padding: 0 10px; font-size: 12px; } .btn.wide { width: 100%; }
   .btn:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
@@ -679,6 +678,7 @@
 {{define "i-arrow"}}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>{{end}}
 {{define "i-ext"}}<svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9"></path></svg><span class="vh"> (opens in a new tab)</span>{{end}}
 {{define "i-flag"}}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"></path></svg>{{end}}
+{{define "i-deep"}}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8M10.5 7.8v5.4M7.8 10.5h5.4"/></svg>{{end}}
 {{define "i-retry"}}<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>{{end}}
 {{define "i-gear"}}<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>{{end}}
 {{define "i-edit"}}<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg>{{end}}
@@ -942,8 +942,8 @@
   </div>
   {{if .ApproveText}}<p class="fine">Approving says “{{.ApproveText}}” the first time.</p>{{end}}
   <details class="more"><summary>Other options</summary><div>
-    <button class="btn small" name="action" value="rereview" title="Review it again at its latest commit">{{template "i-retry"}}Re-review</button>
-    <button class="btn small deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button>
+    <button class="btn small out" name="action" value="rereview" title="Review it again at its latest commit">{{template "i-retry"}}Re-review</button>
+    <button class="btn small out" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">{{template "i-deep"}}Deep review</button>
     <button class="btn small danger" name="action" value="ignore" title="Ignore this PR from now on">Ignore PR</button>
     <a class="btn small out" href="{{.Full}}">Edit comments or remind on the full review</a></div></details>
 </form>
@@ -957,13 +957,13 @@
     {{if eq .State "failed"}}<form method="post" action="/retry"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="id" value="{{.R.ID}}"><input type="hidden" name="back" value="{{.Then}}">
       <button class="btn primary">{{template "i-retry"}}Retry</button></form>
       <form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="then" value="{{.Then}}">
-      <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></form>{{end}}
+      <button class="btn out" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">{{template "i-deep"}}Deep review</button></form>{{end}}
     {{if or (eq .State "running") (eq .State "queued")}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="then" value="{{.Then}}">
       <button class="btn danger" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop review</button></form>{{end}}
     {{if eq .State "done"}}{{with .R.URL}}<a class="btn primary" href="{{.}}" target="_blank" rel="noopener">{{template "i-github"}}Open on GitHub{{template "i-ext"}}</a>{{end}}
       <form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="then" value="{{.Then}}">
-      <button class="btn" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>
-      <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></form>{{end}}
+      <button class="btn out" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>
+      <button class="btn out" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">{{template "i-deep"}}Deep review</button></form>{{end}}
   </div>
 </div>{{end}}{{end}}
 
@@ -1118,16 +1118,16 @@
         {{template "approval" .R}}
         {{$noApprove := or .Stale .Incomplete}}
         {{if $noApprove}}<button class="btn primary big" form="decide" name="action" value="rereview">{{template "i-retry"}}Re-review latest commit</button>{{end}}
-        {{if .Selectable}}<button class="btn primary big" form="decide" name="action" value="post" id="post"{{if .Stale}} disabled{{end}}>Post selected</button>
-        <button class="btn approve big" form="decide" name="action" value="post_approve"{{if $noApprove}} disabled{{end}}>Post and approve</button>{{end}}
-        <button class="btn approve-outline big" form="decide" name="action" value="approve"{{if $noApprove}} disabled{{end}}>Approve{{if .Selectable}} without comments{{end}}</button>
+        {{if .Selectable}}<button class="btn{{if not $noApprove}} primary{{else}} out{{end}} big" form="decide" name="action" value="post_approve"{{if $noApprove}} disabled{{end}}>Post and approve</button>
+        <button class="btn out big" form="decide" name="action" value="post" id="post"{{if .Stale}} disabled{{end}}>Post selected only</button>{{end}}
+        <button class="btn{{if or .Selectable $noApprove}} out{{else}} primary{{end}} big" form="decide" name="action" value="approve"{{if $noApprove}} disabled{{end}}>Approve{{if .Selectable}} without comments{{end}}</button>
         {{if .ApproveText}}<p class="fine">Approving says “{{.ApproveText}}” the first time.</p>{{end}}
         <div class="rule"></div>
         <div class="grid2">
-          {{if not $noApprove}}<button class="btn" form="decide" name="action" value="rereview">{{template "i-retry"}}Re-review</button>{{end}}
-          <button class="btn deep" form="decide" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button>
+          {{if not $noApprove}}<button class="btn out" form="decide" name="action" value="rereview">{{template "i-retry"}}Re-review</button>{{end}}
+          <button class="btn out" form="decide" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">{{template "i-deep"}}Deep review</button>
           <button class="btn ghost" form="decide" name="action" value="skip" title="Leave this review as it is">Skip</button>
-          <button class="btn ghost" form="decide" name="action" value="ignore" title="Ignore this PR from now on">Ignore PR</button>
+          <button class="btn danger" form="decide" name="action" value="ignore" title="Ignore this PR from now on">Ignore PR</button>
         </div>
       </div>
       {{else}}<div class="card decision">
@@ -1135,11 +1135,11 @@
         {{with .R.Decision}}<p>{{.}}</p>{{end}}
         {{template "approval" .R}}
         {{if and (ne .R.Status "queued") (ne .R.Status "running") (not .Newer)}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}">
-          <div class="grid2">{{if eq .R.Status "failed"}}<button class="btn primary" name="action" value="rereview">{{template "i-retry"}}Retry</button>{{else if eq .R.Status "held"}}<button class="btn primary" name="action" value="start" title="Review it now, at its latest commit">Start review</button>{{else}}<button class="btn" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>{{end}}
-            <button class="btn deep" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">Deep review</button></div></form>
+          <div class="grid2">{{if eq .R.Status "failed"}}<button class="btn primary" name="action" value="rereview">{{template "i-retry"}}Retry</button>{{else if eq .R.Status "held"}}<button class="btn primary" name="action" value="start" title="Review it now, at its latest commit">Start review</button>{{else}}<button class="btn out" name="action" value="rereview" title="Review the PR again at its latest commit">{{template "i-retry"}}Re-review</button>{{end}}
+            <button class="btn out" name="action" value="deep" title="Review it again at its latest commit as if it were large: Opus reviewers and verifier, the design review and the follow-up check, without the usage savings">{{template "i-deep"}}Deep review</button></div></form>
         {{else if .Newer}}<p class="fine">A newer review of this PR exists.</p>{{else}}<form method="post" action="/r/{{.R.ID}}"><input type="hidden" name="csrf" value="{{.Token}}">
           <p class="fine">It's being reviewed now.</p>
-          <button class="btn" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop review</button></form>{{end}}
+          <button class="btn danger" name="action" value="stop" title="Stop this review: nothing more of it runs, and nothing is posted">Stop review</button></form>{{end}}
       </div>{{end}}
 
       <dl class="card facts">
