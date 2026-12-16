@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/store"
 	"github.com/badam1/personal-review-bot/internal/update"
@@ -25,10 +26,15 @@ type headerView struct {
 	Watching bool          // the daemon polled GitHub recently
 	Daemon   bool          // the daemon serves the page (not `personal-review-bot page` alone)
 	Manual   bool          // automatic reviews are off: requests wait for you to start them
-	LastPoll time.Time
-	Usage    *usageView
-	Version  versionView
-	Token    string
+	// The bar's two switches: reviewing on its own, and approving on its own (strictly at AutoApproveAt or more with
+	// nothing to post). Set in the environment, a switch can't change here.
+	AutoApprove                 bool
+	AutoApproveAt               int
+	ReviewLocked, ApproveLocked bool
+	LastPoll                    time.Time
+	Usage                       *usageView
+	Version                     versionView
+	Token                       string
 }
 
 // usageView is how full the plan's 5-hour and weekly limits are, in percent, and whether usage credits go on past them.
@@ -68,7 +74,8 @@ type badge struct {
 
 func (s *server) headerView() *headerView {
 	st := s.d.Store
-	h := &headerView{Daemon: s.updates != nil, Manual: !s.cfg().AutoReview, Token: s.token}
+	h := &headerView{Daemon: s.updates != nil, Manual: !s.cfg().AutoReview, Token: s.token, AutoApprove: s.cfg().AutoApprove,
+		AutoApproveAt: pipeline.AutoApproveAt, ReviewLocked: config.FromEnv("AUTO_REVIEW"), ApproveLocked: config.FromEnv("AUTO_APPROVE")}
 	if active, err := st.Active(); err == nil {
 		h.Running = len(active)
 		for i := range active {

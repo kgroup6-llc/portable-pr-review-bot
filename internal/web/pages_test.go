@@ -85,7 +85,9 @@ func want(t *testing.T, page string, wants ...string) {
 	}
 }
 
-// The main page counts what waits in the tab title, refreshes itself, shows what runs, and links each PR's timeline.
+// The main page counts what waits in the tab title and on the pyramid, opens the first PR that needs you, shows what
+// runs on its own level, and links each PR's timeline. It reloads itself only while no PR is open, since a reload
+// would lose what you ticked; with one open, hud.js reloads it when nothing is ticked.
 func TestIndexLive(t *testing.T) {
 	s := newSite(t)
 	s.review(1, store.AwaitingYou, "2 need you")
@@ -93,12 +95,21 @@ func TestIndexLive(t *testing.T) {
 	s.review(3, store.Running, "")
 	_, page := s.get("/")
 	want(t, page, `<a class="brand" href="/"><svg`, "</svg>personal-review-bot</a>", "<title>(2) personal-review-bot</title>",
-		`<meta http-equiv="refresh" content="60; url=?">`, `<h2 id="running-h" class="vh">Running</h2>`,
-		`data-running-pill data-status="running"`, `<span class="count-n">1</span> running`,
-		`href="/pr/acme/infra/3"`, ">infra#3<", `<a href="/history">All reviews</a>`, `<h2 id="needs" class="vh">Needs you (2)</h2>`)
+		`<b class="n">2</b><span class="lb">Needs you</span>`, `<b class="n">1</b><span class="lb">In progress</span>`,
+		`data-running-pill data-status="running"`, `<span class="count-n">1</span> running`, `data-autorefresh="60"`,
+		`<h1 id="list-h">Needs you</h1>`, `<aside class="sp glass" id="sp" aria-label="Pull request">`, "Your move")
+	if strings.Contains(page, `<meta http-equiv="refresh"`) {
+		t.Error("with a PR open in the panel the page must not reload itself: it would lose what you ticked")
+	}
 	if strings.Contains(page, ">acme/infra#") {
 		t.Error("lists should show the repo without its owner")
 	}
+	_, page = s.get("/?level=needs&open=none")
+	want(t, page, `<meta http-equiv="refresh" content="60; url=?">`, `id="sp" aria-label="Pull request" hidden>`)
+	_, page = s.get("/?level=progress")
+	want(t, page, `<h2 class="h2">Running <span class="count">1</span></h2>`, `href="/pr/acme/infra/3"`, ">infra#3<", "data-running-all")
+	_, page = s.get("/?level=handled")
+	want(t, page, `<a class="tail" href="/history">All reviews</a>`)
 }
 
 // A finding shows the code around its line, links the line on GitHub, and the review says why it got its tier.
@@ -844,10 +855,11 @@ func TestLabelledButtons(t *testing.T) {
 			t.Errorf("the page still has %q", gone)
 		}
 	}
-	_, page = s.get("/")
-	want(t, page, fmt.Sprintf(`<a class="tkgh" href="%s" target="_blank" rel="noopener"`, url),
-		fmt.Sprintf(`<a class="btn hero" href="/r/%d">Open review →</a>`, id), // unscored (approval 0) → needs-you lane
-		fmt.Sprintf(`<a class="glink" href="%s" target="_blank" rel="noopener">`, url), `</svg>GitHub<svg class="ext"`)
+	_, page = s.get("/") // the side panel opens the PR, and its GitHub link says where it goes
+	want(t, page, fmt.Sprintf(`<a class="glink" href="%s" target="_blank" rel="noopener">`, url), `</svg>GitHub<svg class="ext"`,
+		"(opens in a new tab)", fmt.Sprintf(`<a class="btn small out" href="/r/%d">Open the full review</a>`, id))
+	_, page = s.get("/history")
+	want(t, page, fmt.Sprintf(`<a class="glink" href="%s" target="_blank" rel="noopener">`, url))
 	_, page = s.get("/pr/acme/infra/70")
 	want(t, page, button)
 }
@@ -983,7 +995,8 @@ func TestHeldBack(t *testing.T) {
 	held := s.review(60, store.Held, store.HeldOff)
 	_, page := s.get("/")
 	want(t, page, `<h2 id="held" class="h2">Held back <span class="count need">1</span></h2>`, "Automatic reviews are off in",
-		fmt.Sprintf(`<a class="ttl" href="/r/%d">PR 60</a>`, held), "+100 −20 in 2 files", `value="start">Start review</button>`)
+		fmt.Sprintf(`<a class="ttl" href="/?level=stuck&amp;open=%d" aria-current="true">PR 60</a>`, held),
+		`<span class="mono">+100 −20</span>`, `value="start">Start review</button>`, "+100 −20 · 2 files")
 	s.srv.d.Cfg.AutoReview = true
 	_, page = s.get("/")
 	want(t, page, "Requested while automatic reviews were off.")

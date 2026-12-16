@@ -30,7 +30,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/version"
 )
 
-//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js dispatch.js fresh.js icon.svg favicon.png fonts/Inter.woff2 fonts/Archivo.woff2 fonts/SpaceMono-400.woff2 fonts/SpaceMono-700.woff2
+//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js hud.js space.js fresh.js icon.svg favicon.png fonts/Inter.woff2
 var files embed.FS
 
 var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
@@ -108,7 +108,16 @@ var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"num": func(s setting, lo, hi int, unit string) numberField {
 		return numberField{S: s, Min: lo, Max: hi, Unit: unit}
 	},
-	"seg": func(s setting, c []choice) segField { return segField{S: s, C: c} },
+	"seg":  func(s setting, c []choice) segField { return segField{S: s, C: c} },
+	"add":  func(a, b int) int { return a + b },
+	"ring": func(score int, r float64) string { return ringDash(float64(score)/100, r) },
+	"navPath": func(nav string) string {
+		switch nav {
+		case "history", "stats", "settings":
+			return "/" + nav
+		}
+		return "/"
+	},
 }).ParseFS(files, "templates.html"))
 
 // labelsColumn names the lists' column of PR labels (config.LabelsColumn). Serve points it at the running
@@ -248,7 +257,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /active.json", s.active)
 	mux.HandleFunc("GET /waiting.json", s.waiting)
 	mux.HandleFunc("GET /update.json", s.updateStatus)
-	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "dispatch.js", "fresh.js", "icon.svg", "favicon.png"} {
+	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "hud.js", "space.js", "fresh.js", "icon.svg", "favicon.png"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) })
 	}
 	// Self-hosted woff2 fonts (font-src 'self'); served with the right type since nosniff is on, and cached hard.
@@ -337,88 +346,6 @@ type reminderView struct {
 	Reminded string // e.g. "you reminded the author at abc1234 (2h ago)"
 }
 
-func (s *server) index(w http.ResponseWriter, r *http.Request) {
-	waiting, err1 := s.d.Store.AwaitingYou()
-	active, err2 := s.d.Store.Active()
-	recent, err3 := s.d.Store.Recent(10)
-	failed, err4 := s.d.Store.Failures(time.Now().Add(-retryWindow))
-	heldBack, err7 := s.d.Store.HeldReviews()
-	now := time.Now()
-	today, err5 := s.d.Store.Totals(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()))
-	week, err6 := s.d.Store.Totals(now.AddDate(0, 0, -7))
-	if err := errors.Join(err1, err2, err3, err4, err5, err6, err7); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	// The tab title carries the count, so a pinned tab shows what waits; the page refreshes every minute.
-	title := "personal-review-bot"
-	if len(waiting) > 0 {
-		title = fmt.Sprintf("(%d) personal-review-bot", len(waiting))
-	}
-	cards := make([]waitingCard, len(waiting))
-	for i, rev := range waiting {
-		fs, _ := s.d.Store.Findings(rev.ID)
-		earlier, _ := s.d.Store.EarlierPosted(rev.Repo, rev.Number, rev.ID)
-		cards[i] = waitingCard{rev, fs, waitingBadges(rev, fs, earlier)}
-	}
-	closedOut, _ := s.d.Store.ClosedOut(now.Add(-24 * time.Hour))
-	s.render(w, "index", map[string]any{"Title": title, "Waiting": cards, "Lanes": laneGroups(cards), "Active": active, "Recent": recent, "ClosedOut": closedOut,
-		"Failed": failed, "Token": s.token, "Threshold": s.cfg().Threshold, "AutoPost": s.cfg().AutoPostSeverities(),
-		"Held": s.cfg().HeldSeverities(), "Msg": r.URL.Query().Get("msg"), "SpentToday": today.CostUSD,
-		"SpentWeek": week.CostUSD, "HeldBack": heldBack, "AutoReview": s.cfg().AutoReview})
-}
-
-// waitingCard is a review waiting for you on the main page, with what it holds.
-type waitingCard struct {
-	store.Review
-	Findings []store.Finding
-	Badges   []badge
-}
-
-// Pending are the findings on this card still waiting for your decision — the ones an "Agree & post" would send.
-func (c waitingCard) Pending() []store.Finding {
-	var out []store.Finding
-	for _, f := range c.Findings {
-		if f.Status == store.Pending {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// lane is one band of the dispatch inbox: the cards that scored into it, easiest band first.
-type lane struct {
-	Key   string // green | amber | red
-	Title string // Clear | Glance | Needs you
-	Sub   string
-	Cards []waitingCard
-}
-
-// laneGroups splits the waiting cards into the three dispatch lanes by clearance band, easiest first (clear → glance
-// → needs you). Empty lanes are dropped so the page shows only what's there.
-func laneGroups(cards []waitingCard) []lane {
-	defs := []lane{
-		{Key: "green", Title: "Clear", Sub: "nothing to post — safe to approve"},
-		{Key: "amber", Title: "Glance", Sub: "a minor nit or two"},
-		{Key: "red", Title: "Needs you", Sub: "look before approving"},
-	}
-	for _, c := range cards {
-		band := c.Clearance().Band
-		for i := range defs {
-			if defs[i].Key == band {
-				defs[i].Cards = append(defs[i].Cards, c)
-			}
-		}
-	}
-	out := make([]lane, 0, len(defs))
-	for _, d := range defs {
-		if len(d.Cards) > 0 {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
 // updateView is what the main page says about updates: a newer release to install, or an update under way.
 type updateView struct {
 	Version, URL, Current, State string
@@ -489,7 +416,7 @@ func backTo(r *http.Request) string {
 	return "/"
 }
 
-func withMsg(path, msg string) string { return path + "?msg=" + url.QueryEscape(msg) }
+func withMsg(path, msg string) string { return withParam(path, "msg", msg) }
 
 func btoi(b bool) int {
 	if b {
@@ -514,6 +441,22 @@ type statsPage struct {
 	FiveHourResets, WeekResets time.Time
 	HasUsage                   bool
 	UsageSeen                  time.Time
+	Mix                        []mixTier  // where the last 7 days' reviews ended up, the pyramid's four levels
+	MixTotal                   int        // reviews in it
+	Rings                      []ringView // the readouts drawn as rings
+}
+
+// mixTier is one band of the stats page's pyramid: how many of the week's reviews ended at that level. The bands are
+// sliced in the stylesheet (.tier.t0 … .t3), the apex at 38% of the width and the base at all of it.
+type mixTier struct {
+	Label, Sub, Kind string
+	Count            int
+}
+
+// ringView is a share drawn as a ring: its label, the value it shows, and the stroke for its arc.
+type ringView struct {
+	Label, Value, Sub, Kind string
+	Dash                    string
 }
 
 func (s *server) stats(w http.ResponseWriter, r *http.Request) {
@@ -536,10 +479,13 @@ func (s *server) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Chart = spendChart(p.Days)
+	week, _ := st.Since(now.AddDate(0, 0, -7))
+	p.Mix, p.MixTotal = weekMix(week)
 	if u, ok := pipeline.LoadUsage(st); ok {
 		p.HasUsage, p.UsageSeen, p.FiveHourResets, p.WeekResets = true, u.Seen, u.FiveHourResets, u.WeekResets
 		p.FiveHour, p.WeekUsage = u.At(now)
 	}
+	p.Rings = statRings(p, week)
 	s.render(w, "stats", p)
 }
 
@@ -745,7 +691,10 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	back := fmt.Sprintf("/r/%d", rev.ID)
+	// A form on the review's own page comes back to it. One in a side panel names where to come back to when the page
+	// or GitHub refuses (back: the same PR) and where to go on once it's done (then: the next PR of its list).
+	back := localPath(r.FormValue("back"), fmt.Sprintf("/r/%d", rev.ID))
+	then := localPath(r.FormValue("then"), "")
 	if a := r.FormValue("action"); a == "rereview" || a == "deep" {
 		s.rereview(w, r, rev, a == "deep")
 		return
@@ -759,7 +708,7 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rev.Status != store.AwaitingYou {
-		http.Redirect(w, r, back+"?msg=Already+decided.", http.StatusSeeOther)
+		http.Redirect(w, r, withMsg(back, "Already decided."), http.StatusSeeOther)
 		return
 	}
 	var selected, rest []store.Finding
@@ -784,12 +733,12 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 	if action == "post" || action == "post_approve" {
 		reminders = s.tickedReminders(r, rev)
 	}
-	var event, you string
+	var event, you, partly string
 	var post []store.Finding
 	switch action {
 	case "post":
 		if len(selected)+len(reminders) == 0 {
-			http.Redirect(w, r, back+"?msg=Select+at+least+one+finding+or+reminder+to+post.", http.StatusSeeOther)
+			http.Redirect(w, r, withMsg(back, "Select at least one finding or reminder to post."), http.StatusSeeOther)
 			return
 		}
 		event, post, you = "COMMENT", selected, posted(len(selected), len(reminders))
@@ -812,7 +761,7 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 
 	if event == "APPROVE" && rev.Error != "" {
 		msg := "Not approved: some reviewers failed, so this review is incomplete. Re-review it first."
-		http.Redirect(w, r, back+"?msg="+template.URLQueryEscaper(msg), http.StatusSeeOther)
+		http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 		return
 	}
 	// A high finding posted earlier and still open asks once before approving; the next click approves anyway.
@@ -820,7 +769,7 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		earlier, _ := s.d.Store.EarlierPosted(rev.Repo, rev.Number, rev.ID)
 		if _, openHigh := summarize(earlier); openHigh > 0 {
 			msg := fmt.Sprintf("%d high-severity finding(s) posted earlier are still open (see Earlier findings). Click again to approve anyway.", openHigh)
-			http.Redirect(w, r, back+"?confirm=1&msg="+template.URLQueryEscaper(msg), http.StatusSeeOther)
+			http.Redirect(w, r, withMsg(withParam(back, "confirm", "1"), msg), http.StatusSeeOther)
 			return
 		}
 	}
@@ -832,7 +781,7 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 			// mapped against the old diff anyway.
 			if head := s.moved(rev); head != "" {
 				msg := fmt.Sprintf("Not sent: the PR moved from %.7s to %.7s since this review. Re-review it first.", rev.HeadSHA, head)
-				http.Redirect(w, r, back+"?msg="+template.URLQueryEscaper(msg), http.StatusSeeOther)
+				http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 				return
 			}
 			url, err := s.send(rev, event, post, reminders)
@@ -840,11 +789,11 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 			// without saying where it is, and treating that as a failure left the findings unrecorded here while
 			// they were live on the PR — and read err, which is nil, for a reason.
 			if err != nil && url == "" {
-				http.Redirect(w, r, back+"?msg="+template.URLQueryEscaper("GitHub refused it: "+err.Error()), http.StatusSeeOther)
+				http.Redirect(w, r, withMsg(back, "GitHub refused it: "+err.Error()), http.StatusSeeOther)
 				return
 			}
 			if err != nil { // posted, with a part that didn't go through: say so on the page
-				back += "?msg=" + template.URLQueryEscaper("Posted, but: "+err.Error())
+				partly = "Posted, but: " + err.Error()
 			}
 			for i := range post {
 				post[i].PostedURL = url
@@ -881,7 +830,14 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.d.Log("%s#%d: %s", rev.Repo, rev.Number, decision)
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	switch {
+	case partly != "":
+		http.Redirect(w, r, withMsg(cmp.Or(then, back), partly), http.StatusSeeOther)
+	case then != "":
+		http.Redirect(w, r, withMsg(then, fmt.Sprintf("%s#%d: %s.", repoName(rev.Repo), rev.Number, decision)), http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, back, http.StatusSeeOther)
+	}
 }
 
 // posted says what you posted, e.g. "you posted 2 and reminded of 1".
@@ -950,6 +906,9 @@ func (s *server) tickedReminders(r *http.Request, rev *store.Review) []pipeline.
 // stop stops a review that is waiting in line or running: nothing more of it runs, and nothing is posted.
 func (s *server) stop(w http.ResponseWriter, r *http.Request, rev *store.Review) {
 	back := localPath(r.FormValue("back"), fmt.Sprintf("/r/%d", rev.ID))
+	if then := localPath(r.FormValue("then"), ""); then != "" {
+		back = then
+	}
 	msg := "Stopped."
 	switch queued, err := s.d.Store.StopQueued(rev.ID); {
 	case err != nil:
@@ -962,13 +921,16 @@ func (s *server) stop(w http.ResponseWriter, r *http.Request, rev *store.Review)
 	default:
 		msg = "It isn't queued or running any more."
 	}
-	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 }
 
 // start queues a review that was held back while automatic reviews were off. It runs as one you asked for, so the
 // switch no longer holds it.
 func (s *server) start(w http.ResponseWriter, r *http.Request, rev *store.Review) {
 	back := localPath(r.FormValue("back"), fmt.Sprintf("/r/%d", rev.ID))
+	if then := localPath(r.FormValue("then"), ""); then != "" {
+		back = then
+	}
 	msg := "Started."
 	if rev.Status != store.Held {
 		msg = "It isn't held any more."
@@ -976,7 +938,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request, rev *store.Review
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 }
 
 // rereview queues the PR again at its latest commit, as a deep review if you asked for one. The review it replaces
@@ -985,6 +947,15 @@ func (s *server) rereview(w http.ResponseWriter, r *http.Request, rev *store.Rev
 	id, queued, err := s.requeue(rev, deep)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// From a side panel it goes on with the list; from the review's page, to the new review.
+	if then := localPath(r.FormValue("then"), ""); then != "" {
+		msg := "Re-review queued: follow it under In progress."
+		if !queued {
+			msg = "Already being reviewed."
+		}
+		http.Redirect(w, r, withMsg(then, msg), http.StatusSeeOther)
 		return
 	}
 	if !queued {
