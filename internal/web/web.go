@@ -30,7 +30,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/version"
 )
 
-//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js hud.js space.js fresh.js icon.svg favicon.png fonts/Inter.woff2
+//go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js hud.js space.js map.js fresh.js icon.svg favicon.png fonts/Inter.woff2
 var files embed.FS
 
 var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
@@ -98,6 +98,7 @@ var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"ticks":        ticks,
 	"labelKind":    labelKind,
 	"clip":         func(s string) string { return clipText(s, 90) },
+	"join":         strings.Join,
 	"plural":       plural,
 	"initial":      initial,
 	"prTitle":      prTitle,
@@ -186,6 +187,7 @@ type server struct {
 	accounts *accountCache // the GitHub account the bot acts as, kept for an hour
 	listen   string        // the address the page was started on; a new ADDR takes a restart
 	saving   sync.Mutex    // one Settings save at a time, so two tabs can't interleave their writes
+	fill     *fileFill     // reads older reviews' changed files for the Map (nil: never)
 }
 
 // cfg is the settings as they are now: the Settings page changes them while the page runs.
@@ -219,6 +221,8 @@ func Serve(ctx context.Context, d pipeline.Deps, updates Updater) error {
 	}
 	header = s.headerView
 	labelsColumn = func() string { return s.cfg().LabelsColumn() }
+	s.fill = newFileFill(d.GH.Files, d.Store.SetFiles)
+	go s.fill.run(ctx)
 	srv := &http.Server{Addr: d.Cfg.WebAddr, Handler: s.guard(s.routes()),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
@@ -243,6 +247,10 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /settings/reviewer/remove", s.removeReviewer)
 	mux.HandleFunc("POST /settings/prompt", s.savePrompt)
 	mux.HandleFunc("POST /settings/prompt/reset", s.resetPrompt)
+	mux.HandleFunc("POST /settings/map/import", s.importMap)
+	mux.HandleFunc("POST /settings/map/export", s.exportMap)
+	mux.HandleFunc("POST /settings/map/clear", s.clearMap)
+	mux.HandleFunc("POST /settings/map/example", s.exampleMap)
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /avatar", s.avatar)
 	mux.HandleFunc("GET /history", s.history)
@@ -257,7 +265,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /active.json", s.active)
 	mux.HandleFunc("GET /waiting.json", s.waiting)
 	mux.HandleFunc("GET /update.json", s.updateStatus)
-	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "hud.js", "space.js", "fresh.js", "icon.svg", "favicon.png"} {
+	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "hud.js", "space.js", "map.js", "fresh.js", "icon.svg", "favicon.png"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) })
 	}
 	// Self-hosted woff2 fonts (font-src 'self'); served with the right type since nosniff is on, and cached hard.
@@ -281,6 +289,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet {
+			// Every form here is small; a map file is the biggest thing posted. The cap comes before the token is read,
+			// so nothing larger is parsed at all.
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			if o := r.Header.Get("Origin"); o != "" && !slices.Contains(s.origins, o) {
 				http.Error(w, "forbidden origin", http.StatusForbidden)
 				return

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/badam1/personal-review-bot/internal/agents"
+	"github.com/badam1/personal-review-bot/internal/archmap"
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
@@ -40,7 +41,7 @@ func Demo(ctx context.Context, addr, version string) error {
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "config.env"), []byte("ORG=acme\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.env"), []byte("ORG=acme\nMAP=1\n"), 0o600); err != nil {
 		return err
 	}
 	notes := "ADRs live in acme/architecture under adr/; accepted ones are binding.\nTasks are GitHub issues in acme/roadmap; a PR links its issue.\n"
@@ -62,6 +63,9 @@ func Demo(ctx context.Context, addr, version string) error {
 	defer st.Close()
 	if err := seedDemo(st, cfg.DBPath(), time.Now()); err != nil {
 		return fmt.Errorf("seeding the demo: %w", err)
+	}
+	if err := seedDemoMap(cfg.MapDBPath()); err != nil {
+		return fmt.Errorf("seeding the demo map: %w", err)
 	}
 
 	token, err := st.CSRFToken()
@@ -149,6 +153,7 @@ type demoReview struct {
 	runs             []store.Run
 	ago, took        time.Duration // when it started, and how long it ran (0: still running)
 	pr               string        // its state on GitHub: open, draft, merged or closed
+	files            []string      // the paths it changes, for the Map
 	prBy             string        // who merged it
 	prAgo            time.Duration // how long ago it was merged or closed
 }
@@ -177,7 +182,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 	logged := "51\t+\t\tif err != nil {\n52\t+\t\t\tlog.Printf(\"capture %s failed: %v\", id, err)\n53\t+\t\t}"
 
 	reviews := []demoReview{
-		{repo: "acme/infra", number: 228, title: "Split the worker pool by queue", author: "lena", tier: "large",
+		{repo: "acme/infra", number: 228, files: []string{"deploy/workers.tf", "k8s/queue-workers/deployment.yaml", "k8s/queue-workers/hpa.yaml"}, title: "Split the worker pool by queue", author: "lena", tier: "large",
 			models: "opus → opus", reasons: "risky paths: deploy/workers.tf · 640 lines in 14 files", add: 512, del: 128, n: 14,
 			cost: 5.92, status: store.Done, decision: "you posted 2", labels: []string{"risk/high"}, ago: 26 * time.Hour, took: 9 * time.Minute,
 			pr: store.PRMerged, prBy: "lena", prAgo: 20 * time.Hour},
@@ -189,7 +194,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 			models: "haiku → sonnet", reasons: "38 lines in 3 files", add: 30, del: 8, n: 3, cost: 0.21, status: store.Done,
 			decision: "approved by you", labels: []string{"risk/low"}, ago: 7 * time.Hour, took: 2 * time.Minute,
 			pr: store.PRMerged, prBy: "marco", prAgo: 6 * time.Hour},
-		{repo: "acme/web", number: 975, title: "Move the date picker to the shared library", author: "sam", tier: "small",
+		{repo: "acme/web", number: 975, files: []string{"src/shared/DatePicker.tsx", "src/billing/Invoice.tsx", "src/admin/Users.tsx", "src/shared/DatePicker.test.tsx"}, title: "Move the date picker to the shared library", author: "sam", tier: "small",
 			models: "haiku → sonnet", reasons: "88 lines in 4 files", add: 61, del: 27, n: 4, cost: 0.12,
 			status: store.AwaitingYou, decision: "1 need you", labels: []string{"risk/low"}, ago: 6 * time.Hour, took: 2 * time.Minute,
 			about:    "Moves the date picker into the shared component library so the web and admin apps use one implementation.",
@@ -201,7 +206,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 					84, 88, "confirmed", store.Pending, ""},
 			},
 			pr: store.PROpen},
-		{repo: "acme/payments", number: 409, title: "Rename the refund status enum", author: "priya", tier: "medium",
+		{repo: "acme/payments", number: 409, files: []string{"internal/refunds/status.go", "internal/refunds/status_test.go", "internal/checkout/handler.go", "migrations/0041_refund_status.sql"}, title: "Rename the refund status enum", author: "priya", tier: "medium",
 			models: "sonnet → opus", reasons: "212 lines in 9 files", add: 140, del: 72, n: 9, cost: 0.77, status: store.Done,
 			decision: "bot posted 1, you posted 1", labels: []string{"risk/medium"}, ago: 5 * time.Hour, took: 4 * time.Minute,
 			pr: store.PROpen},
@@ -209,7 +214,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 			models: "haiku → sonnet", reasons: "docs only · 12 lines in 2 files", add: 6, del: 6, n: 2, cost: 0.04,
 			status: store.Done, decision: "approved by you", labels: []string{"auto-risk/low"}, ago: 3 * time.Hour, took: time.Minute,
 			pr: store.PRMerged, prBy: "sam", prAgo: 2 * time.Hour},
-		{repo: "acme/web", number: 988, title: "Add dark mode to the account settings", author: "marco", tier: "small",
+		{repo: "acme/web", number: 988, files: []string{"src/settings/ThemeToggle.tsx", "src/settings/Account.tsx", "src/theme/tokens.ts"}, title: "Add dark mode to the account settings", author: "marco", tier: "small",
 			models: "haiku → sonnet", reasons: "96 lines in 5 files", add: 81, del: 15, n: 5, cost: 0.18, status: store.AwaitingYou,
 			decision: "no issues: approve?", labels: []string{"risk/low"},
 			about:          "Adds a dark theme to the account settings and remembers the choice per user. The colours come from the design tokens, so the other pages can follow.",
@@ -219,7 +224,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 			runs: []store.Run{run("logic", "haiku", 0, 48, 0.03, "Read `ThemeToggle.tsx` and how the preference is stored."),
 				run("verifier", "sonnet", 0, 61, 0.09, ""), run("summary", "haiku", 0, 9, 0.01, "")},
 			ago: 70 * time.Minute, took: 3 * time.Minute, pr: store.PROpen},
-		{repo: "acme/payments", number: 412, title: "Retry card captures when the gateway times out", author: "priya",
+		{repo: "acme/payments", number: 412, files: []string{"internal/gateway/capture.go", "internal/gateway/capture_test.go", "internal/gateway/client.go", "internal/jobs/capture.go", "migrations/0042_capture_attempts.sql", "docs/payments.md"}, title: "Retry card captures when the gateway times out", author: "priya",
 			tier: "medium", models: "sonnet → opus", reasons: "risky paths: internal/gateway/ · 286 lines in 7 files",
 			add: 231, del: 55, n: 7, cost: 1.42, status: store.AwaitingYou, decision: "2 need you", labels: []string{"risk/medium"},
 			about:          "Retries a card capture up to three times when the payment gateway times out, instead of failing the order. Timeouts have been failing about one order in 400 since the gateway moved regions.",
@@ -243,7 +248,7 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 				run(agents.DesignAgent, "opus", 1, 245, 0.41, "Compared with how refunds retry, and adr/0012."),
 				run("verifier", "opus", 2, 131, 0.21, ""), run("summary", "haiku", 0, 8, 0.01, "")},
 			ago: 35 * time.Minute, took: 6 * time.Minute, pr: store.PROpen},
-		{repo: "acme/infra", number: 231, title: "Move the queue workers to their own node pool", author: "lena", tier: "large",
+		{repo: "acme/infra", number: 231, files: []string{"deploy/nodepools.tf", "deploy/workers.tf", "k8s/queue-workers/deployment.yaml", "k8s/queue-workers/hpa.yaml", "docs/runbook.md"}, title: "Move the queue workers to their own node pool", author: "lena", tier: "large",
 			models: "opus → opus", reasons: "risky paths: deploy/nodepools.tf · 734 lines in 18 files", add: 601, del: 133, n: 18,
 			cost: 2.10, status: store.Running, labels: []string{"risk/high"}, ago: 4 * time.Minute, pr: store.PRDraft},
 	}
@@ -253,6 +258,11 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 			Title: r.title, Author: r.author, HeadSHA: sha, Status: store.Running, Source: "auto"})
 		if err != nil {
 			return err
+		}
+		if len(r.files) > 0 {
+			if err := st.SetFiles(id, r.files); err != nil {
+				return err
+			}
 		}
 		err = errors.Join(st.SetPlan(id, r.title, r.author, sha, r.tier, r.models, r.reasons, r.add, r.del, r.n),
 			st.AddCost(id, r.cost), st.SetLabels(id, r.labels))
@@ -309,4 +319,19 @@ func seedDemo(st *store.Store, dbPath string, now time.Time) error {
 		return err
 	}
 	return errors.Join(st.SetMeta("usage", string(usage)), st.SetMeta("last_poll", now.Add(-20*time.Second).UTC().Format(time.RFC3339)))
+}
+
+// seedDemoMap loads the made-up example maps into the demo's map database, so the demo shows the Map.
+func seedDemoMap(path string) error {
+	db, err := archmap.Open(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	for _, m := range archmap.Example() {
+		if err := db.Import(m, "example", true); err != nil {
+			return err
+		}
+	}
+	return nil
 }

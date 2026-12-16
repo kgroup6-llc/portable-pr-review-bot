@@ -663,6 +663,93 @@
     .lrow .c-need { grid-row: 2; }
   }
   @media (max-width: 640px) { .top { padding: 10px 16px; } main.page { padding: 20px 16px 48px; } .foot .inner { padding: 18px 16px 26px; } .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* ── The Map: a repo's infrastructure as a canvas, with a numbered pin where each PR of the level lands ───────── */
+  .vswitch { display: inline-flex; margin-left: auto; padding: 3px; border-radius: 999px; background: rgba(3,6,10,.6); border: 1px solid var(--s1); }
+  .vswitch a { display: inline-flex; align-items: center; min-height: 26px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--sub); }
+  .vswitch a:hover { color: var(--text); text-decoration: none; }
+  .vswitch a[aria-current] { background: rgba(94,230,255,.14); color: var(--text); box-shadow: inset 0 0 0 1px rgba(94,230,255,.5); }
+  .lhead .vswitch + .tail { margin-left: 12px; }
+  .mapwrap { display: flex; flex-direction: column; gap: 10px; margin: 2px 0 14px; }
+  .mapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 12px; color: var(--sub); }
+  .mapbar .maps { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .mapbar .maps a { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--s1); color: var(--t2); }
+  .mapbar .maps a:hover { color: var(--text); text-decoration: none; border-color: var(--s2); }
+  .mapbar .maps a[aria-current] { color: var(--text); border-color: rgba(94,230,255,.55); background: rgba(94,230,255,.08); }
+  .mapbar .maps b { font: 600 11px/1 var(--mono); color: var(--sub); }
+  .stage { position: relative; isolation: isolate; height: 520px; overflow: hidden; border-radius: 14px; border: 1px solid var(--s0);
+           background: radial-gradient(ellipse at 50% 0%, rgba(94,230,255,.05), transparent 60%), rgba(3,6,10,.55);
+           cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .stage.panning { cursor: grabbing; }
+  .stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #map-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #zone-labels, #pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .stage:not(.js) #zone-labels { display: none; } .stage.js .zt { display: none; }
+  .zone { fill: none; stroke: rgba(255,255,255,.12); vector-effect: non-scaling-stroke; transition: stroke .2s; }
+  .zone.k-account { stroke-dasharray: 7 5; } .zone.k-region, .zone.k-ext { stroke-dasharray: 2 5; }
+  .zone.k-vpc, .zone.k-cluster, .zone.k-subnet { fill: rgba(8,12,18,.55); stroke: rgba(94,230,255,.22); }
+  .zone.k-cluster { stroke: rgba(94,230,255,.38); }
+  .zone.k-group { fill: rgba(94,230,255,.025); stroke: rgba(94,230,255,.18); stroke-dasharray: 4 4; }
+  .zone.lit { stroke: rgba(94,230,255,.55); stroke-dasharray: none; }
+  .zone.hit { stroke: var(--accent); stroke-dasharray: none; filter: drop-shadow(0 0 10px rgba(94,230,255,.6)); }
+  .zt { fill: var(--sub); font: 600 11px Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+  #zone-labels span { position: absolute; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--sub); white-space: nowrap; }
+  #zone-labels .k-cluster, #zone-labels .k-vpc { color: rgba(168,240,255,.85); }
+  #zone-labels .nlabel { transform: translateX(-50%); padding: 2px 7px; border-radius: 6px; background: rgba(5,8,12,.82); border: 1px solid rgba(94,230,255,.25);
+                         font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); }
+  .stage:not([data-lod="0"]) #zone-labels .nlabel { display: none; } /* zoomed in, the boxes carry their own names */
+  .edge { fill: none; stroke: rgba(94,230,255,.32); stroke-width: 1.2; vector-effect: non-scaling-stroke; transition: stroke .2s, opacity .2s; }
+  .edge.near { stroke: var(--accent); stroke-width: 1.6; }
+  .stage.has-pins .edge:not(.near) { opacity: .5; }
+  .node { --nc: var(--accent); transition: opacity .2s; }
+  .node rect { fill: #0b1219; stroke: rgba(94,230,255,.35); vector-effect: non-scaling-stroke; transition: stroke .2s, fill .2s; }
+  .node.crit-high rect { stroke: rgba(255,181,71,.75); stroke-width: 1.5; } .node.crit-critical rect { stroke: rgba(255,93,108,.85); stroke-width: 2; }
+  .node text { fill: var(--text); font: 600 13px Inter, system-ui, sans-serif; text-anchor: middle; }
+  .node text.sub { fill: var(--sub); font-size: 9.5px; font-weight: 400; }
+  .stage[data-lod="0"] .node text, .stage[data-lod="1"] .node text.sub { display: none; }
+  .stage.has-pins .node:not(.touched) { opacity: .45; }
+  .node.touched rect { fill: #0f2029; stroke: var(--accent); }
+  .node.hit rect { filter: drop-shadow(0 0 9px rgba(94,230,255,.75)); }
+  .pin { --pc: var(--peach); position: absolute; pointer-events: auto; transform: translate(-50%, -50%); box-sizing: border-box; min-width: 22px; height: 22px;
+         margin: 0; padding: 0 6px; border-radius: 11px; border: 2px solid var(--base); background: var(--pc); color: var(--base);
+         font: 700 12px/18px Inter, system-ui, sans-serif; cursor: pointer; box-shadow: 0 0 0 1px var(--pc), 0 0 14px var(--pc); transition: transform .15s; }
+  .pin.lv-stuck { --pc: var(--red); } .pin.lv-progress { --pc: var(--accent); }
+  .pin.lv-handled { --pc: #6f7d8a; box-shadow: 0 0 0 1px var(--pc); color: var(--text); }
+  .pin.live { animation: pinpulse 1.6s ease-in-out infinite; }
+  @keyframes pinpulse { 50% { box-shadow: 0 0 0 1px var(--pc), 0 0 2px var(--pc); } }
+  .pin.on, .pin.hi, .pin:hover, .pin:focus-visible { transform: translate(-50%, -50%) scale(1.25); z-index: 1; }
+  .pin:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .maphud { position: absolute; right: 12px; bottom: 12px; z-index: 2; display: inline-flex; align-items: center; overflow: hidden; border-radius: 999px;
+            border: 1px solid var(--s1); background: rgba(8,12,18,.92); font-size: 12px; cursor: default; }
+  .maphud button { min-width: 32px; height: 28px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+  .maphud button:hover { color: var(--accent); } .maphud button[data-zoom="fit"] { padding: 0 12px; border-left: 1px solid var(--s1); }
+  .maphud span { min-width: 44px; text-align: center; color: var(--sub); font-family: var(--mono); }
+  .stage:not(.js) .maphud { display: none; }
+  .mapnote { font-size: 11px; color: var(--sub); }
+  .lrow .pinno { display: inline-flex; align-self: flex-start; align-items: center; justify-content: center; min-width: 20px; height: 20px; margin: 0 0 4px; padding: 0 6px; border-radius: 10px;
+                 background: var(--peach); color: var(--base); font: 700 11px/1 Inter, system-ui, sans-serif; vertical-align: 1px; }
+  .lv-stuck .lrow .pinno { background: var(--red); } .lv-progress .lrow .pinno { background: var(--accent); } .lv-handled .lrow .pinno { background: #6f7d8a; color: var(--text); }
+  .lrow.pinhi { background: rgba(94,230,255,.06); }
+  .land .ar { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--s0); }
+  .land .ar:first-child { border-top: 0; padding-top: 2px; }
+  .land .ar b { font-size: 13px; color: var(--text); } .land .ar .p { font-size: 11px; color: var(--sub); }
+  .land .ar ul { margin: 2px 0 0; padding-left: 16px; font: 12px/1.5 var(--mono); color: var(--t2); }
+  .land .crit { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font: 600 10px/1.6 Inter, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .05em; }
+  .land .crit.critical { color: #ffb3ba; background: rgba(255,93,108,.16); } .land .crit.high { color: #ffd9a0; background: rgba(255,181,71,.14); }
+  .land .crit.medium, .land .crit.low { color: var(--t2); background: var(--s0); }
+  .land .links { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+  .land .down, .land .off { font-size: 12px; color: var(--t2); padding-top: 10px; border-top: 1px solid var(--s0); }
+  .land .off ul { margin: 4px 0 0; padding-left: 16px; font: 12px/1.5 var(--mono); color: var(--sub); }
+  .set input[type=file] { max-width: 100%; font-size: 12px; color: var(--t2); }
+  .set input[type=file]::file-selector-button { margin-right: 10px; min-height: 30px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--s1);
+    background: transparent; color: var(--text); font: 500 12px Inter, system-ui, sans-serif; cursor: pointer; }
+  .set input[type=file]::file-selector-button:hover { border-color: var(--s2); }
+  .maplist { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--s0); border-radius: 12px; overflow: hidden; }
+  .maplist .mrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-top: 1px solid var(--s0); font-size: 13px; }
+  .maplist .mrow:first-child { border-top: 0; } .maplist .mrow .nm { flex: 1 1 220px; min-width: 0; }
+  .maplist .mrow .c { font: 12px var(--mono); color: var(--sub); }
+  @media (prefers-reduced-motion: reduce) { .pin.live { animation: none; } .pin { transition: none; } }
+  @media (max-width: 760px) { .stage { height: 380px; } }
 </style></head><body>
 <div class="space" aria-hidden="true">
   <div class="layer" data-depth="far"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
@@ -829,7 +916,7 @@
 </div>{{end}}
 
 {{define "index"}}{{template "head" (page .Title .Refresh "reviews")}}
-<main class="page cp" data-cp data-level="{{.Level}}" data-base="{{.Base}}"{{if .Panel}} data-autorefresh="60"{{end}}>
+<main class="page cp lv-{{.Level}}" data-cp data-level="{{.Level}}" data-base="{{.Base}}"{{if .Panel}} data-autorefresh="60"{{end}}>
   {{with .Msg}}<div class="callout toast" role="status">{{.}}</div>{{end}}
   <div class="cp-grid{{if .Panel}} has-panel{{end}}" data-grid>
     <nav class="cp-levels" aria-label="Levels">
@@ -842,11 +929,13 @@
 
     <section class="cp-list glass" aria-labelledby="list-h"{{if eq .Level "needs"}} data-inbox{{end}}>
       <div class="lhead"><h1 id="list-h">{{.ListTitle}}</h1><span class="sub">{{.ListSub}}</span>
+        {{if .MapOn}}<nav class="vswitch" aria-label="View"><a href="{{.ListHref}}"{{if ne .View "map"}} aria-current="page"{{end}}>List</a><a href="{{.MapHref}}"{{if eq .View "map"}} aria-current="page"{{end}}>Map</a></nav>{{end}}
         {{if and (eq .Level "stuck") (gt .Failed 1)}}<form class="tail" method="post" action="/retry"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{.Base}}"><button class="btn small">Retry all {{.Failed}}</button></form>{{end}}
         {{if eq .Level "handled"}}<a class="tail" href="/history">All reviews</a>{{end}}</div>
+      {{with .Map}}{{template "map" .}}{{end}}
       {{if .Rows}}<div class="lcols" aria-hidden="true">{{range $i, $h := .Heads}}<span{{if or (eq $i 2) (eq $i 3)}} class="col-wide"{{end}}>{{$h}}</span>{{end}}</div>{{end}}
       <div class="lrows"{{if eq .Level "progress"}} data-running-all{{end}}>
-        {{range .Rows}}{{template "lrow" (dict "R" . "Token" $.Token "Base" $.Base "AutoReview" $.AutoReview)}}{{else}}<p class="lempty">{{.Empty}}</p>{{end}}
+        {{range .Rows}}{{template "lrow" (dict "R" . "Token" $.Token "Base" $.Base "AutoReview" $.AutoReview "OnMap" (eq $.View "map"))}}{{else}}<p class="lempty">{{.Empty}}</p>{{end}}
       </div>
       <div class="lfoot">
         {{if eq .Level "needs"}}{{with .ClosedOut}}<details class="closedout"><summary class="sub">{{plural (len .) "review" "reviews"}} no longer waiting for you: merged or closed on GitHub before you decided</summary>
@@ -861,19 +950,39 @@
   </div>
 </main>
 <script src="/fresh.js" defer></script>
+{{if .Map}}<script src="/map.js" defer></script>{{end}}
 {{template "foot"}}{{end}}
 
+
+{{define "map"}}<div class="mapwrap">
+  <div class="mapbar">{{if .Choices}}<span class="maps" role="list">{{range .Choices}}<a role="listitem" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Title}}<b>{{.N}}</b></a>{{end}}</span>{{else}}<span>Map of <b class="mono">{{.Repo}}</b></span>{{end}}
+    <span class="mapnote">{{plural .Pinned "PR lands" "PRs land"}} on it{{with .Other}} · {{plural . "PR" "PRs"}} in repos without a map{{end}} · drag to move, scroll or pinch to zoom, <kbd>0</kbd> fits</span></div>
+  <div class="stage" id="stage" data-lod="1" tabindex="0" role="group" aria-label="Map of {{.Title}}: drag to move, scroll or pinch to zoom; the pins are the PRs of this level">
+    <svg id="map-svg" viewBox="{{.Box}}" aria-hidden="true">
+      <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L7 4L1 7" fill="none" stroke="#5ee6ff" stroke-width="1.2"></path></marker></defs>
+      <g id="world">
+        {{range .Zones}}<rect class="zone k-{{.Kind}}" data-id="{{.ID}}" data-depth="{{.Depth}}" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="10"></rect><text class="zt" x="{{.X}}" y="{{.Y}}" dx="10" dy="18">{{.Label}}</text>
+        {{end}}{{range .Edges}}<path class="edge" data-a="{{.From}}" data-b="{{.To}}" d="{{.D}}" marker-end="url(#arrow)"></path>
+        {{end}}{{range .Nodes}}{{$n := .}}<g class="node{{with .Criticality}} crit-{{.}}{{end}}" data-id="{{.ID}}" data-zone="{{.Zone}}"><rect x="{{.Left}}" y="{{.Top}}" width="{{$.NodeW}}" height="{{$.NodeH}}" rx="7"></rect><text x="{{.X}}" y="{{.LabelY}}">{{.Label}}</text>{{with .Sub}}<text class="sub" x="{{$n.X}}" y="{{$n.SubY}}">{{.}}</text>{{end}}<title>{{.Label}}{{with .Sub}} · {{.}}{{end}}{{with .Criticality}} · {{.}}{{end}}{{with .Owner}} · {{.}}{{end}}</title></g>
+        {{end}}
+      </g>
+    </svg>
+    <div id="zone-labels" aria-hidden="true">{{range .Zones}}<span class="k-{{.Kind}}" data-id="{{.ID}}">{{.Label}}</span>{{end}}</div>
+    <div id="pins"></div>
+    <div class="maphud"><button type="button" data-zoom="out" aria-label="Zoom out">−</button><span id="zoom" aria-live="polite"></span><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+  </div>
+</div>{{end}}
 {{define "pyramid"}}<div class="pyr">{{range $i, $t := .}}<a class="tier t{{$i}} {{$t.Key}}{{if $t.On}} on{{end}}{{if $t.Hot}} hot{{end}}" href="{{$t.Href}}" data-level="{{$t.Key}}"{{if $t.On}} aria-current="page"{{end}}>
   <span class="tl1"><b class="n">{{$t.Count}}</b><span class="lb">{{$t.Label}}</span></span><span class="tl2">{{$t.Sub}}</span></a>{{end}}</div>{{end}}
 
 {{define "lrow"}}{{$r := .R}}{{with $r.Group}}<div class="lgroup">{{if eq . "Held back"}}<h2 id="held" class="h2">Held back <span class="count need">{{$r.GroupN}}</span></h2>
     <p class="fine">{{if $.AutoReview}}Requested while automatic reviews were off. Start the ones you still want.{{else}}Automatic reviews are off in <a href="/settings#reviewing">Settings</a>, so requests wait here. Start the ones worth your plan.{{end}}</p>
   {{else if eq . "Failed · last 7 days"}}<h2 id="failed" class="h2">Failed · last 7 days <span class="count">{{$r.GroupN}}</span></h2>
-  {{else}}<h2 class="h2">{{.}} <span class="count">{{$r.GroupN}}</span></h2>{{end}}</div>{{end}}<div class="lrow{{if $r.On}} on{{end}}" data-id="{{$r.ID}}"{{if eq $r.Status "awaiting_you"}} data-waiting{{end}}>
+  {{else}}<h2 class="h2">{{.}} <span class="count">{{$r.GroupN}}</span></h2>{{end}}</div>{{end}}<div class="lrow{{if $r.On}} on{{end}}" data-id="{{$r.ID}}"{{if eq $r.Status "awaiting_you"}} data-waiting{{end}}{{if $.OnMap}}{{with $r.Areas}} data-areas="{{.}}" data-num="{{$r.Pin}}"{{end}} data-status="{{$r.Status}}"{{end}}>
   {{if or (eq $r.Status "running") (eq $r.Status "queued")}}<span class="c-score none" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"></circle>{{if eq $r.Status "running"}}<circle class="spinarc" cx="11" cy="11" r="9" fill="none" stroke="#5ee6ff" stroke-width="2" stroke-linecap="round" stroke-dasharray="14 57"></circle>{{end}}</svg></span>
   {{else}}<span class="c-score {{if ge $r.Score 0}}{{$r.Band}}{{else}}none{{end}}">{{if ge $r.Score 0}}{{$r.Score}}{{else}}—{{end}}</span>{{end}}
-  <span class="c-pr"><a class="ttl" href="{{$r.Href}}"{{if $r.On}} aria-current="true"{{end}}>{{$r.Title}}</a>
-    <span class="ref"><a class="mono" href="{{timeline $r.Repo $r.Number}}" title="{{$r.Repo}}: every review of this PR">{{repoName $r.Repo}}#{{$r.Number}}</a>{{template "labels" $r.Labels}}{{template "channel-tag" $r.Channel}}{{with iteration $r.Review}}<span>{{.}}</span>{{end}}{{if $r.Deep}}<span class="tag deep">deep</span>{{end}}{{if eq $r.Status "failed"}}<span class="mono err">{{clip $r.Error}}</span>{{end}}</span></span>
+  <span class="c-pr">{{if and $.OnMap $r.Pin}}<span class="pinno" title="Its pin on the map">{{$r.Pin}}</span>{{end}}<a class="ttl" href="{{$r.Href}}"{{if $r.On}} aria-current="true"{{end}}>{{$r.Title}}</a>
+    <span class="ref"><a class="mono" href="{{timeline $r.Repo $r.Number}}" title="{{$r.Repo}}: every review of this PR">{{repoName $r.Repo}}#{{$r.Number}}</a>{{template "labels" $r.Labels}}{{template "channel-tag" $r.Channel}}{{with iteration $r.Review}}<span>{{.}}</span>{{end}}{{if $r.Deep}}<span class="tag deep">deep</span>{{end}}{{if eq $r.Status "failed"}}<span class="mono err">{{clip $r.Error}}</span>{{end}}{{if and $.OnMap $r.MapNote}}<span class="mapnote">{{$r.MapNote}}</span>{{end}}</span></span>
   <span class="c-author col-wide">@{{$r.Author}}</span>
   <span class="c-size col-wide"><span class="mono">+{{$r.Additions}} −{{$r.Deletions}}</span></span>
   <span class="c-need {{$r.Kind}}">{{if or (eq $r.Status "running") (eq $r.Status "queued")}}{{template "running-line" $r.Review}}
@@ -904,6 +1013,15 @@
 
   <details class="fold" open><summary>Timeline<span class="sum">{{plural (len .Events) "step" "steps"}}</span></summary>
     <ol class="tl">{{range .Events}}<li class="{{.Kind}}"><span class="t">{{.At}}</span><span class="d"></span><span class="x">{{.Text}}</span></li>{{end}}</ol></details>
+  {{with .Land}}<details class="fold land" id="sp-land"><summary>Where it lands<span class="sum">{{.Summary}}</span></summary>
+    <div>{{if .Reading}}<p class="fine">The changed files are being read from GitHub; they show on the next load.</p>
+    {{else}}{{range .Areas}}<div class="ar"><span><b>{{.Label}}</b>{{with .Crit}}<span class="crit {{.}}">{{.}}</span>{{end}}</span><span class="p">{{.Path}}</span>
+      {{if or .Owner .Notes}}<span class="p">{{with .Owner}}Owner: {{.}}{{end}}{{if and .Owner .Notes}} · {{end}}{{.Notes}}</span>{{end}}
+      {{with .Links}}<span class="links">{{range .}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}{{template "i-ext"}}<span class="vh"> (opens in a new tab)</span></a>{{end}}</span>{{end}}
+      <ul>{{range .Files}}<li>{{.}}</li>{{end}}</ul></div>
+    {{else}}<p class="fine">None of its {{plural .Total "changed file" "changed files"}} lands on the {{.Map}} map: no rule covers {{if eq .Total 1}}it{{else}}them{{end}}.</p>{{end}}
+    {{with .Down}}<p class="down"><b>Downstream</b> along the map's arrows: {{join . ", "}}</p>{{end}}
+    {{if and .Areas .Off}}<div class="off">Not on the map: {{plural (len .Off) "file" "files"}}<ul>{{range .Off}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}</div></details>{{end}}
   {{if .Scored}}<details class="fold" id="sp-why"><summary>Why this score<span class="sum">{{.C.Score}} · {{if eq .C.Band "green"}}clears on sight{{else if eq .C.Band "amber"}}glance first{{else}}needs your eyes{{end}}</span></summary>
     <div>{{template "d-score" .C}}{{template "approval" .R}}</div></details>{{end}}
   <details class="fold"><summary>Details<span class="sum">@{{.R.Author}} · +{{.R.Additions}} −{{.R.Deletions}} · {{plural .R.Files "file" "files"}}</span></summary>
@@ -1352,6 +1470,7 @@
     <a href="#cost">Cost and limits<span class="n" data-changes-for="cost"></span></a>
     <a href="#reviewers">Reviewers<span class="n" data-changes-for="reviewers"></span></a>
     <a href="#prompts">Prompts and notes<span class="n" data-changes-for="prompts"></span></a>
+    <a href="#map">Map<span class="n" data-changes-for="map"></span></a>
     <a href="#page">This page<span class="n" data-changes-for="page"></span></a>
     <a href="#updates">Updates<span class="n" data-changes-for="updates"></span></a>
     <a href="#files">Files<span class="n"></span></a>
@@ -1517,6 +1636,41 @@
     </div>{{end}}
   </section>
 
+  <section class="set" id="map" aria-labelledby="h-map">
+    <div class="hd"><h2 id="h-map">Map</h2>
+      <p class="desc">Where each PR lands in your infrastructure: for a repo, its zones (an account, a region, a network, a cluster), the components in them and the arrows between them, with path rules that send each changed file to the part it touches. The main page then shows the map beside the list, with a numbered pin on every part a PR touches. The maps live in their own database on this computer, never in a repository.</p></div>
+    {{if eq .At "map"}}<div class="callout" role="status">{{.Msg}}</div>{{end}}
+    {{with index .F "MAP"}}<div class="srow" data-row data-label="Show the map">
+      <div class="what"><span class="slabel"><span id="l-MAP">Show the map</span>{{template "changed" .}}</span>
+        <p class="desc">Adds a List | Map switch to the main page once a map is loaded, and “Where it lands” to every PR of a mapped repo.</p></div>
+      <div class="ctl">{{template "switch" .}}{{template "set-note" .}}</div>
+    </div>{{end}}
+    {{with index .F "MAP_CONTEXT"}}<div class="srow" data-row data-label="Tell reviewers where a PR lands">
+      <div class="what"><span class="slabel"><span id="l-MAP_CONTEXT">Tell reviewers where a PR lands</span>{{template "changed" .}}</span>
+        <p class="desc">Each review of a mapped repo gets a few lines on where its files land and what lies downstream, so the reviewers weigh what can break there. This sends the names on your map to Claude with the review, as the code already is. Works while the map is shown.</p></div>
+      <div class="ctl">{{template "switch" .}}{{template "set-note" .}}</div>
+    </div>{{end}}
+    {{with index .F "MAP_DB"}}<div class="srow" data-row data-label="Map database">
+      <div class="what"><span class="slabel"><label for="s-MAP_DB">Map database</label>{{template "changed" .}}</span>
+        <p class="desc">A full path to a .db file. It is refused inside a git repository, so no commit can pick your infrastructure up. Empty keeps it beside the reviews: <code>{{$.Map.Path}}</code></p></div>
+      <div class="ctl"><div class="inp{{if .Env}} locked{{end}}">{{if .Env}}{{template "i-lock"}}{{end}}<input class="field mono" id="s-MAP_DB" name="MAP_DB" value="{{.Value}}" placeholder="map.db in the state folder" autocomplete="off" spellcheck="false"{{if .Env}} disabled{{end}}></div>{{template "set-note" .}}</div>
+    </div>{{end}}
+    <div class="srow">
+      <div class="what"><span class="slabel">Loaded maps</span>
+        <p class="desc">{{if .Map.InRepo}}<b>The map database path is inside a git repository, so it is not used.</b> Choose a path outside every repository.{{else}}One map per repo. Import a map file (JSON: repo, zones, nodes, edges and rules), or take one out as a file to edit or share. A saved copy is named …<code>.diffcon-map.json</code>, which git ignores.{{end}}</p></div>
+      <div class="ctl" style="align-items: stretch">
+        {{with .Map.Err}}<div class="callout bad" role="alert">The map database couldn't be read: {{.}}</div>{{end}}
+        {{if .Map.Maps}}<div class="maplist">{{range $i, $m := .Map.Maps}}<div class="mrow"><span class="nm"><b class="mono">{{$m.Repo}}</b>{{with $m.Name}} · {{.}}{{end}}<br><span class="c">{{$m.Zones}} zones · {{$m.Nodes}} nodes · {{$m.Edges}} edges · {{$m.Rules}} rules{{with $m.Source}} · from {{.}}{{end}} · {{ago $m.ImportedAt}}</span></span>
+          <button class="btn tiny out" form="mx-{{$i}}">Export</button><button class="btn tiny danger" form="mr-{{$i}}">Remove</button></div>{{end}}</div>
+        {{else if not .Map.InRepo}}<p class="fine">No map yet. Import your own, or <button class="linkbtn" form="map-example">try the made-up example</button> to see how the Map works.</p>{{end}}
+        {{if not .Map.InRepo}}<div class="mrow" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px">
+          <input type="file" name="file" accept=".json,application/json" form="map-import" aria-label="Map file" data-max="5242880" required>
+          <label class="fine"><input type="checkbox" name="replace" value="1" form="map-import"> Replace a repo's map</label>
+          <button class="btn small out" form="map-import">Import</button></div>{{end}}
+      </div>
+    </div>
+  </section>
+
   <section class="set" id="page" aria-labelledby="h-page">
     <div class="hd"><h2 id="h-page">This page</h2></div>
     <div class="srow">
@@ -1584,6 +1738,10 @@
 {{template "rv-drawer" .Adding}}
 {{range .Prompts}}{{template "pr-drawer" .}}
 <form id="prr-{{.Name}}" method="post" action="/settings/prompt/reset" hidden><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="name" value="{{.Name}}"></form>{{end}}
+<form id="map-import" method="post" action="/settings/map/import" enctype="multipart/form-data" hidden><input type="hidden" name="csrf" value="{{.Token}}"></form>
+<form id="map-example" method="post" action="/settings/map/example" hidden><input type="hidden" name="csrf" value="{{.Token}}"></form>
+{{range $i, $m := .Map.Maps}}<form id="mx-{{$i}}" method="post" action="/settings/map/export" hidden><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="repo" value="{{$m.Repo}}"></form>
+<form id="mr-{{$i}}" method="post" action="/settings/map/clear" hidden><input type="hidden" name="csrf" value="{{$.Token}}"><input type="hidden" name="repo" value="{{$m.Repo}}"></form>{{end}}
 <script src="/settings.js" defer></script>
 {{template "foot"}}{{end}}
 

@@ -37,6 +37,9 @@ type Config struct {
 	UpdateRepo    string        // the GitHub repo releases come from
 	ShowLabels    []string      // prefixes of the PR labels shown beside its size, e.g. risk/
 	LabelsTitle   string        // the heading of the lists' column of those labels ("" = named after them)
+	Map           bool          // show the Map: where each PR lands in your infrastructure
+	MapDB         string        // the map database's path ("" = map.db in the state folder); never in a repo
+	MapContext    bool          // tell the reviewers where a PR lands on the map
 	ConfigDir     string        // config.env
 	StateDir      string        // SQLite database
 	CacheDir      string        // repo clones and per-review worktrees
@@ -83,6 +86,9 @@ func LoadFrom(dir string) Config {
 		UpdateRepo:       s.str("UPDATE_REPO", Defaults["UPDATE_REPO"]),
 		ShowLabels:       list(s.str("SHOW_LABELS", Defaults["SHOW_LABELS"])),
 		LabelsTitle:      strings.TrimSpace(s.str("LABELS_TITLE", Defaults["LABELS_TITLE"])),
+		Map:              s.str("MAP", Defaults["MAP"]) == "1",
+		MapDB:            strings.TrimSpace(s.str("MAP_DB", Defaults["MAP_DB"])),
+		MapContext:       s.str("MAP_CONTEXT", Defaults["MAP_CONTEXT"]) == "1",
 		ConfigDir:        dir,
 		StateDir:         s.str("STATE_DIR", filepath.Join(xdg("XDG_STATE_HOME", filepath.Join(home, ".local", "state")), "personal-review-bot")),
 		CacheDir:         s.str("CACHE_DIR", filepath.Join(xdg("XDG_CACHE_HOME", filepath.Join(home, ".cache")), "personal-review-bot")),
@@ -95,6 +101,18 @@ func LoadFrom(dir string) Config {
 }
 
 func (c Config) DBPath() string { return filepath.Join(c.StateDir, "reviews.db") }
+
+// MapDBPath is where the map database lives: MAP_DB, with ~ for the home directory, or map.db beside the reviews.
+func (c Config) MapDBPath() string {
+	if c.MapDB == "" {
+		return filepath.Join(c.StateDir, "map.db")
+	}
+	if rest, ok := strings.CutPrefix(c.MapDB, "~/"); ok {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, rest)
+	}
+	return c.MapDB
+}
 
 // orgName matches the shape of a GitHub organisation login: letters and digits with single hyphens between them.
 // Anything else would become a second qualifier in the search (a space starts one), so Validate refuses it.

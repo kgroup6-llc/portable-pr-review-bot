@@ -150,4 +150,11 @@
   }
 
   update();
+
+  // Settings › Map: a map file over 5 MB is stopped here, with a word, rather than refused by the page after the upload.
+  document.querySelectorAll("input[type=file][data-max]").forEach((f) => f.addEventListener("change", () => {
+    const big = f.files[0] && f.files[0].size > Number(f.dataset.max);
+    f.setCustomValidity(big ? "This file is over 5 MB, which no map file needs." : "");
+    if (big) f.reportValidity();
+  }));
 })();

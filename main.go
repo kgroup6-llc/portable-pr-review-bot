@@ -49,6 +49,14 @@ const usage = `personal-review-bot: reviews PRs where your review is requested d
   personal-review-bot page                  serve only the confirmation page (no polling, no reviews)
   personal-review-bot agents                the reviewers and prompts reviews run with, and where each comes from
   personal-review-bot agents export <dir>   write the built-in reviewers, prompts and an example context.md to <dir>
+  personal-review-bot map import <file> [--replace]
+                                            load infrastructure maps into the map database (MAP_DB); --replace
+                                            swaps a repo's map for the file's
+  personal-review-bot map export [-o <file>] [<repo>]
+                                            write the maps (or one repo's) as a map file
+  personal-review-bot map stats             the maps the database holds
+  personal-review-bot map clear [<repo>]    remove one repo's map, or every map
+  personal-review-bot map example           print a made-up example map, to see the format
   personal-review-bot version               the version of this build
   personal-review-bot update [--check]      install the newest release (through the daemon when it runs);
                                             --check only says whether there is one
@@ -83,6 +91,8 @@ func main() {
 		err = withORG(cfg, func() error { return page(ctx, cfg) })
 	case "agents":
 		err = agentsCmd(cfg, args, os.Stdout)
+	case "map":
+		err = mapCmd(cfg, args, os.Stdout)
 	case "version", "--version":
 		fmt.Println("personal-review-bot", version.String())
 	case "help", "-h", "--help":

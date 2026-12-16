@@ -132,8 +132,49 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `ADDR` | `127.0.0.1:12346`: where the page is served, on this computer only |
 | `UPDATE_CHECK` | `1`: look for new releases every hour; `0` only when you ask |
 | `UPDATE_REPO` | `badam1/personal-review-bot`: where releases come from, for a fork that publishes its own |
+| `MAP` | `0`: the Map is off; `1` adds the List \| Map switch and "Where it lands" (see [The Map](#the-map)) |
+| `MAP_CONTEXT` | `0`; `1` tells the reviewers where a PR lands on its repo's map (sends the map's names to Claude with the review) |
+| `MAP_DB` | empty: `map.db` in the state folder; a full path elsewhere, never inside a git repository |
 | `STATE_DIR` | `~/.local/state/personal-review-bot`: the database |
 | `CACHE_DIR` | `~/.cache/personal-review-bot`: repo clones |
+
+## The Map
+
+Where each PR lands in your infrastructure. A map describes one repository: its **zones** (an account, a region, a
+network, a cluster), the **components** in them, the **arrows** between components, and **path rules** that send each
+file a PR changes to the zone or component it touches. With `MAP=1` and a map loaded, the main page gets a
+**List | Map** switch: the map is drawn above the level's list, and every PR of the level gets a numbered pin on each
+part it touches, coloured like its level. Pan, zoom and click a pin to open the PR. Each PR of a mapped repo also gets
+**Where it lands** in its side panel: the areas with their files, what lies downstream along the arrows, the owner and
+links you gave a component, and the changed files no rule covers yet.
+
+Load a map from a JSON file, in Settings › Map or with the CLI:
+
+```bash
+personal-review-bot map example > example.json   # a made-up map, to see the format
+personal-review-bot map import my-map.json       # --replace swaps a repo's map for the file's
+personal-review-bot map stats                    # what is loaded
+personal-review-bot map export -o backup.diffcon-map.json
+personal-review-bot map clear [owner/repo]
+```
+
+A map file is one map (`{"repo": "owner/name", "zones": [...], "nodes": [...], "edges": [...], "rules": [...]}`), a
+list of them, or `{"maps": [...]}`. Positions are optional: without them the zones are laid out in rows. Edges can be
+`{"from": "a", "to": "b"}` or `["a", "b"]`, rule paths are regular expressions (RE2), and a component can carry
+`criticality` (low to critical), `owner`, `notes` and http(s) `links`.
+
+**The map is your data, so it stays yours.** It lives in its own SQLite file (`MAP_DB`), readable by you only, apart
+from the reviews; the bot refuses to put it inside a git repository, and `*.db` and `*.diffcon-map.json` are in
+`.gitignore`. To guard your commits too, turn on the hooks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`scripts/leak-guard.sh` then refuses a commit that adds a database or a map export, and, if you keep a private
+denylist outside the repo (`~/.config/personal-review-bot/leak-denylist.txt`, one term per line: your company's name,
+account ids, cluster names), any change or commit message with one of those terms. CI runs the file check on every
+pull request.
 
 ## Customize the reviewers and prompts
 
@@ -197,6 +238,8 @@ minor release (0.x.0) may change settings, and its notes say what to do.
 - **Nothing outside your computer can drive the page.** It listens on 127.0.0.1, checks the Host header, refuses
   cross-site requests, needs a secret token for every action, and runs only its own scripts.
 - **Updates are verified** against the checksum and the build attestation, and only start when you ask.
+- **Your infrastructure map stays on your computer**, in its own database outside every repository; the reviewers see
+  it only if you turn on `MAP_CONTEXT`.
 - **No transcripts are kept** (`--no-session-persistence`). Each Claude run has `PERSONAL_REVIEW_BOT_AGENT=1` set,
   so your own Claude Code hooks can recognise them.
 

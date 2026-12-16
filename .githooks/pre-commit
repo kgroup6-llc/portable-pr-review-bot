@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a commit that would add a database, a map export or a denylisted term (see scripts/leak-guard.sh).
+# Turn it on once per clone: git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/scripts/leak-guard.sh"

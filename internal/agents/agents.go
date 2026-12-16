@@ -66,6 +66,7 @@ type Input struct {
 	Conversation                                string // comments, reviews and inline threads so far
 	Prior                                       string // earlier personal-review-bot findings on this PR and their fate
 	Guides                                      string // the repo's review guides on the base branch, one per line ("" = none)
+	Landing                                     string // where the PR lands on the owner's infrastructure map ("" = no map, or off)
 	Effort                                      string // how hard every run works ("" = the model's default)
 }
 

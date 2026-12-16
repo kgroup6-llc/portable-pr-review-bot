@@ -68,4 +68,16 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Shellcheck
-        run: shellcheck install.sh
+        run: shellcheck install.sh scripts/leak-guard.sh .githooks/pre-commit .githooks/commit-msg
+
+  leakguard:
+    name: Leak guard
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: No databases or map exports in the repository
+        # CI has no denylist, so this checks file types only; the pre-commit hook adds the private denylist locally.
+        run: scripts/leak-guard.sh

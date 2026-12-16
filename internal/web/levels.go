@@ -45,15 +45,18 @@ func (l levels) first() string {
 // levelRow is one PR in a level's list.
 type levelRow struct {
 	store.Review
-	Group  string // the heading this row starts, if any: "Held back", "Failed · last 7 days", "Running", "Queued"
-	GroupN int    // the rows under that heading
-	Score  int    // the clearance score, -1 when there is none to show
-	Band   string // green | amber | red
-	Need   string // what it needs, or how it ended
-	Kind   string // the dot's colour: decide | design | approve | open | need | fail | run | ok | post | skip
-	When   string // how long it has waited, or when it ended
-	Href   string // this page with the PR open in the side panel
-	On     bool   // it is the one open in the panel
+	Group   string // the heading this row starts, if any: "Held back", "Failed · last 7 days", "Running", "Queued"
+	GroupN  int    // the rows under that heading
+	Score   int    // the clearance score, -1 when there is none to show
+	Band    string // green | amber | red
+	Need    string // what it needs, or how it ended
+	Kind    string // the dot's colour: decide | design | approve | open | need | fail | run | ok | post | skip
+	When    string // how long it has waited, or when it ended
+	Href    string // this page with the PR open in the side panel
+	On      bool   // it is the one open in the panel
+	Pin     int    // its pin's number on the map shown (0: none)
+	Areas   string // the map areas its files touch, comma separated, for the pins
+	MapNote string // in the map view, why it has no pin: no map, off the map, another map's, not read yet
 }
 
 // tierView is one band of the pyramid.
@@ -81,7 +84,11 @@ type indexPage struct {
 	ClosedOut          []store.Review
 	Failed             int // failed reviews listed, for Retry all
 	AutoReview         bool
-	Base               string // this level's address, with no PR open
+	Base               string   // this level's address, with no PR open
+	View               string   // list | map
+	MapOn              bool     // the Map is on and holds a map: the switch shows
+	ListHref, MapHref  string   // the two views of this level
+	Map                *mapView // the map shown, in the map view
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
@@ -117,12 +124,26 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	}
 	base := "/?level=" + level
 	rows := lv[level]
+	v, asked := viewOf(w, r)
+	book := s.book()
+	mapOn := book != nil && len(book.Maps) > 0
+	if !mapOn {
+		v = "list"
+	}
 	for i := range rows {
 		rows[i].Href = base + "&open=" + strconv.FormatInt(rows[i].ID, 10)
 		rows[i].On = strconv.FormatInt(rows[i].ID, 10) == open
 	}
 
+	var mv *mapView
+	if v == "map" {
+		m := pickMap(book, rows, asked)
+		mv = newMapView(m)
+		mv.Pinned, mv.Other = s.pinRows(rows, book, m)
+		mv.Choices = mapChoices(book, rows, m, base+"&view=map")
+	}
 	p := indexPage{Title: "DIFFCON", Msg: q.Get("msg"), Token: s.token, Level: level, Rows: rows, Base: base,
+		View: v, MapOn: mapOn, ListHref: base + "&view=list", MapHref: base + "&view=map", Map: mv,
 		SpentToday: spentToday.CostUSD, SpentWeek: spentWeek.CostUSD, Threshold: s.cfg().Threshold,
 		AutoPost: s.cfg().AutoPostSeverities(), Held: s.cfg().HeldSeverities(), Failed: len(failed),
 		AutoReview: s.cfg().AutoReview}
@@ -146,7 +167,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		s.renderPanel(w, p.Panel)
 		return
 	}
-	if p.Panel == nil {
+	if p.Panel == nil && v != "map" { // a reload would also lose where you panned the map to
 		p.Refresh = 60
 	}
 	s.render(w, "index", p)
