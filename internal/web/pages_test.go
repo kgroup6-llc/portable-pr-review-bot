@@ -94,7 +94,7 @@ func TestIndexLive(t *testing.T) {
 	s.review(2, store.AwaitingYou, "no issues: approve?")
 	s.review(3, store.Running, "")
 	_, page := s.get("/")
-	want(t, page, `<a class="brand" href="/"><svg`, "</svg>personal-review-bot</a>", "<title>(2) personal-review-bot</title>",
+	want(t, page, `<a class="brand" href="/" aria-label="DIFFCON home"><svg`, `<span class="wm">DIFF<b>CON</b></span>`, "<title>(2) DIFFCON</title>",
 		`<b class="n">2</b><span class="lb">Needs you</span>`, `<b class="n">1</b><span class="lb">In progress</span>`,
 		`data-running-pill data-status="running"`, `<span class="count-n">1</span> running`, `data-autorefresh="60"`,
 		`<h1 id="list-h">Needs you</h1>`, `<aside class="sp glass" id="sp" aria-label="Pull request">`, "Your move")
