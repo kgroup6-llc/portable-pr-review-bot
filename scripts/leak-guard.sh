@@ -7,13 +7,21 @@
 #   scripts/leak-guard.sh                    what is tracked and staged (the pre-commit hook)
 #   scripts/leak-guard.sh --range A..B       also every line commits A..B add, and their messages (before a PR)
 #   scripts/leak-guard.sh --message FILE     a commit message (the commit-msg hook)
+#   scripts/leak-guard.sh --identity         also the name and email about to commit (the pre-commit hook)
+#
+# Commit emails: with --range, every commit's author and committer email must be a GitHub noreply address
+# (<id>+<login>@users.noreply.github.com, or noreply@github.com for GitHub's own merges), so no personal or work address
+# reaches the public history; --identity checks the same before a commit is made. Exceptions on purpose, such as an
+# upstream author's address on a ported commit, go in $LEAK_ALLOWED_EMAILS (comma- or space-separated). A failure names
+# the commit, never the address: CI logs of a public repo are public too.
 set -euo pipefail
 
-range="" message=""
+range="" message="" identity=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --range) range="${2:?--range needs A..B}"; shift 2 ;;
     --message) message="${2:?--message needs a file}"; shift 2 ;;
+    --identity) identity=1; shift ;;
     *) echo "leak-guard: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -61,6 +69,36 @@ if [ -f "$list" ]; then
     echo "leak-guard: $hits denylisted term(s) (from $list): take them out before committing"
     fail=1
   fi
+fi
+
+# 3. Commit emails: only GitHub noreply addresses, or ones allowed on purpose.
+noreply() {
+  case "$1" in
+    *@users.noreply.github.com | noreply@github.com) return 0 ;;
+  esac
+  local a
+  # shellcheck disable=SC2086 # split the list on commas and spaces
+  for a in ${LEAK_ALLOWED_EMAILS//,/ }; do
+    [ "$1" = "$a" ] && return 0
+  done
+  return 1
+}
+LEAK_ALLOWED_EMAILS="${LEAK_ALLOWED_EMAILS:-}"
+if [ -n "$range" ]; then
+  while read -r sha author committer; do
+    noreply "$author" || { echo "leak-guard: commit ${sha:0:7}: the author email is not a GitHub noreply address"; fail=1; }
+    noreply "$committer" || { echo "leak-guard: commit ${sha:0:7}: the committer email is not a GitHub noreply address"; fail=1; }
+  done < <(git log --format='%H %ae %ce' "$range")
+fi
+if [ -n "$identity" ]; then
+  for who in AUTHOR COMMITTER; do
+    email="$(git var "GIT_${who}_IDENT" 2>/dev/null | sed -E 's/.*<([^>]*)>.*/\1/' || true)"
+    if [ -n "$email" ] && ! noreply "$email"; then
+      echo "leak-guard: this commit's $(tr '[:upper:]' '[:lower:]' <<<"$who") email is not a GitHub noreply address;" \
+        "set one for this clone: git config user.email <id>+<login>@users.noreply.github.com"
+      fail=1
+    fi
+  done
 fi
 
 exit "$fail"

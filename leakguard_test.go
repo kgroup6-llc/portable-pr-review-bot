@@ -92,3 +92,79 @@ func TestLeakGuard(t *testing.T) {
 		t.Errorf("a tracked map export: %d %s", code, out)
 	}
 }
+
+// Commit emails: a range whose commits use anything but a GitHub noreply address fails without printing the address
+// (CI logs of a public repo are public), an address allowed on purpose passes, and --identity stops a commit before it
+// is made with a work address.
+func TestLeakGuardEmails(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	script, err := filepath.Abs("scripts/leak-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, none := t.TempDir(), filepath.Join(t.TempDir(), "none.txt")
+	const work, noreply = "dev@madeupcorp.example", "1+dev@users.noreply.github.com"
+	commit := func(email, file string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, file), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", file}, {"commit", "-qm", "add " + file}} {
+			cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=" + email, "-c", "core.hooksPath=/dev/null"}, args...)...)
+			cmd.Dir = repo
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	guard := func(env []string, args ...string) (int, string) {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{script}, args...)...)
+		cmd.Dir = repo
+		cmd.Env = append(append(os.Environ(), "LEAK_DENYLIST="+none, "LEAK_ALLOWED_EMAILS="), env...)
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), string(out)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return 0, string(out)
+	}
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	commit(noreply, "a.txt")
+	commit(work, "b.txt")
+	code, out := guard(nil, "--range", "HEAD~1..HEAD")
+	if code != 1 || !strings.Contains(out, "author email is not a GitHub noreply address") {
+		t.Errorf("a work address in the range: %d %s", code, out)
+	}
+	if strings.Contains(out, work) || strings.Contains(out, "madeupcorp") {
+		t.Errorf("the failure printed the address: %s", out)
+	}
+	if code, out := guard([]string{"LEAK_ALLOWED_EMAILS=someone@else.example, " + work}, "--range", "HEAD~1..HEAD"); code != 0 {
+		t.Errorf("an address allowed on purpose: %d %s", code, out)
+	}
+	commit(noreply, "c.txt")
+	if code, out := guard(nil, "--range", "HEAD~1..HEAD"); code != 0 {
+		t.Errorf("a noreply commit: %d %s", code, out)
+	}
+	as := func(email string) []string {
+		return []string{"GIT_AUTHOR_NAME=t", "GIT_COMMITTER_NAME=t", "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_EMAIL=" + email}
+	}
+	if code, out := guard(as(work), "--identity"); code != 1 || strings.Contains(out, work) {
+		t.Errorf("--identity with a work address: %d %s", code, out)
+	}
+	if code, out := guard(as(noreply), "--identity"); code != 0 {
+		t.Errorf("--identity with a noreply address: %d %s", code, out)
+	}
+	if code, out := guard(as("noreply@github.com"), "--identity"); code != 0 {
+		t.Errorf("GitHub's own merges: %d %s", code, out)
+	}
+}
