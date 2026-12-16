@@ -460,9 +460,11 @@ func (s *server) markWrong(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// localPath keeps a form's "back" address on this site, so a crafted form can't redirect anywhere else.
+// localPath keeps a form's "back" address on this site, so a crafted form can't redirect anywhere else. Browsers drop
+// tabs and newlines from an address and read a backslash as a slash, so "/\t/evil" or "/x/..\\/evil" would leave the
+// site too: any control character or backslash sends the fallback instead.
 func localPath(p, fallback string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, `/\`) {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f || c == '\\' }) {
 		return fallback
 	}
 	return p

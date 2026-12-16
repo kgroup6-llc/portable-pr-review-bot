@@ -230,7 +230,8 @@ func TestTimeline(t *testing.T) {
 }
 
 func TestLocalPath(t *testing.T) {
-	for in, want := range map[string]string{"/r/3": "/r/3", "//evil.example": "/", `/\evil`: "/", "https://x": "/", "": "/"} {
+	for in, want := range map[string]string{"/r/3": "/r/3", "/?level=needs&open=4": "/?level=needs&open=4", "//evil.example": "/", `/\evil`: "/", "https://x": "/", "": "/",
+		"/\t/evil.example": "/", "/\n/evil.example": "/", "/\r\n/evil": "/", "/x\x7f": "/", `/a\b`: "/"} {
 		if got := localPath(in, "/"); got != want {
 			t.Errorf("localPath(%q) = %q, want %q", in, got, want)
 		}
