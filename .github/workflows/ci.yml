@@ -77,7 +77,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: No databases or map exports in the repository
-        # CI has no denylist, so this checks file types only; the pre-commit hook adds the private denylist locally.
-        run: scripts/leak-guard.sh
+      - name: No databases or map exports, and only noreply commit emails
+        # CI has no denylist, so this checks file types and the emails of the new commits; the pre-commit hook adds the
+        # private denylist locally. Exceptions on purpose: the LEAK_ALLOWED_EMAILS repository variable.
+        env:
+          LEAK_ALLOWED_EMAILS: ${{ vars.LEAK_ALLOWED_EMAILS }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            scripts/leak-guard.sh --range "$BASE..$HEAD_SHA"
+          else
+            scripts/leak-guard.sh --range "$HEAD_SHA~1..$HEAD_SHA"
+          fi

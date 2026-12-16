@@ -173,8 +173,11 @@ git config core.hooksPath .githooks
 
 `scripts/leak-guard.sh` then refuses a commit that adds a database or a map export, and, if you keep a private
 denylist outside the repo (`~/.config/personal-review-bot/leak-denylist.txt`, one term per line: your company's name,
-account ids, cluster names), any change or commit message with one of those terms. CI runs the file check on every
-pull request.
+account ids, cluster names), any change or commit message with one of those terms. It also refuses to commit with an
+email that is not a GitHub noreply address (`<id>+<login>@users.noreply.github.com`; set it per clone with
+`git config user.email`), so no personal or work address reaches the history. CI checks the files and the emails of
+every commit a pull request or push brings in; an address you allow on purpose goes in the `LEAK_ALLOWED_EMAILS`
+repository variable.
 
 ## Customize the reviewers and prompts
 
