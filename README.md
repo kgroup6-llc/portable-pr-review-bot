@@ -1,10 +1,14 @@
-# <img src="internal/web/icon.svg" alt="" width="40" align="top"> personal-review-bot
+# <img src="internal/web/icon.svg" alt="" width="40" align="top"> DIFFCON
+
+*Threat levels for your pull requests.* DIFFCON is the new name of personal-review-bot: the command, the
+background service and the config and data paths keep the old name, so nothing about an install changes.
 
 [![CI](https://github.com/badam1/personal-review-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/badam1/personal-review-bot/actions/workflows/ci.yml)
 
 A PR review bot that works for **you**, from your laptop. When someone asks for your review on GitHub, it reviews the
 PR with [Claude Code](https://claude.com/claude-code) agents, has a second agent check every finding, posts only what
-holds up, and leaves the rest to you on a local page. **It never approves on its own.**
+holds up, and leaves the rest to you on a local page. **It approves on its own only when a clean review scores 80/100
+or more with nothing to post** (Auto-approve, on by default and one switch away); everything else waits for you.
 
 No server, webhook or org-admin rights: it polls GitHub with your `gh` login and runs `claude -p` with your Claude
 login.

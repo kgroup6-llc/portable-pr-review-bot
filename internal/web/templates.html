@@ -69,6 +69,9 @@
   @media (prefers-reduced-motion: reduce) { .top { transition: none; } }
   .brand { display: flex; align-items: center; gap: 10px; min-height: 40px; color: var(--text); font-weight: 600; font-size: 13px; }
   .brand:hover { color: var(--text); text-decoration: none; }
+  .brand .wm { font-size: 14px; font-weight: 700; letter-spacing: .07em; } .brand .wm b { color: var(--accent); font-weight: 700; }
+  .brand .lvl { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: -4px; border-radius: 5px;
+                background: var(--peach); color: var(--base); font: 700 11px/1 var(--mono); box-shadow: 0 0 10px rgba(255,181,71,.35); }
   .nav { display: flex; gap: 2px; }
   .nav a { display: flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 999px; color: var(--sub); font-size: 13px; font-weight: 500; }
   .nav a:hover { background: var(--s0); color: var(--text); text-decoration: none; }
@@ -669,7 +672,7 @@
 </div>
 {{template "top" .}}{{end}}
 
-{{define "logo"}}<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#20242e"></rect><line x1="40" y1="40" x2="54.5" y2="54.5" stroke="#8da2ff" stroke-width="8.5" stroke-linecap="round"></line><circle cx="26" cy="26" r="16.5" fill="#2a2e38" stroke="#8da2ff" stroke-width="7"></circle><path d="M17.5 26.5 L24 33 L34.5 19.5" fill="none" stroke="#58bd81" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{end}}
+{{define "logo"}}<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#0b1219"/><rect x=".75" y=".75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#5ee6ff" stroke-opacity=".24" stroke-width="1.5"/><polygon points="32,9 39.50,22.5 24.50,22.5" fill="#ffb547" fill-opacity=".22"/><polygon points="32,12 36.67,20.5 27.32,20.5" fill="#ffb547"/><polygon points="25.95,23 38.05,23 42.45,31 21.55,31" fill="#5ee6ff" fill-opacity="0.9"/><polygon points="20.18,33.5 43.83,33.5 48.23,41.5 15.77,41.5" fill="#5ee6ff" fill-opacity="0.55"/><polygon points="14.40,44 49.60,44 54.00,52 10.00,52" fill="#5ee6ff" fill-opacity="0.3"/></svg>{{end}}
 {{define "icon-check"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#58bd81" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>{{end}}
 {{define "icon-wait"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d6a84e" stroke-width="3" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="30 20"></circle></svg>{{end}}
 {{define "icon-todo"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa0ac" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle></svg>{{end}}
@@ -701,7 +704,7 @@
 {{define "icon-down"}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa0ac" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>{{end}}
 
 {{define "top"}}<header class="top">
-  <a class="brand" href="/">{{template "logo"}}personal-review-bot</a>
+  <a class="brand" href="/" aria-label="DIFFCON home">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl" aria-hidden="true">1</span></a>
   <nav class="nav" aria-label="Main">
     <a href="/"{{if eq .Nav "reviews"}} aria-current="page"{{end}}>Reviews</a>
     <a href="/history"{{if eq .Nav "history"}} aria-current="page"{{end}}>History</a>
@@ -754,7 +757,7 @@
           <button class="btn primary big wide">Update and restart</button></form>
         <p class="fine">Lets the running reviews finish first. Installs only if the checksum matches and GitHub attests the build.</p>{{end}}
       {{else}}
-        {{if not $v.Done}}<div class="ttl">personal-review-bot {{$v.Current}}</div>{{end}}
+        {{if not $v.Done}}<div class="ttl">DIFFCON {{$v.Current}}</div>{{end}}
         <div class="line">{{template "icon-check"}}Up to date{{if not $v.Checked.IsZero}} · checked {{ago $v.Checked}}{{end}}</div>
         {{with $v.CheckErr}}<p class="fine">The last check failed: {{.}}</p>{{end}}
         {{if $v.CanInstall}}<form method="post" action="/update/check"><input type="hidden" name="csrf" value="{{$.Token}}">
@@ -766,7 +769,7 @@
 </details>{{end}}
 
 {{define "foot"}}{{with about}}<footer class="foot"><div class="inner">
-  <span title="config {{.ConfigDir}} · data {{.StateDir}} · log {{.Log}}">personal-review-bot <a href="{{.ReleaseURL}}" target="_blank" rel="noopener" title="Release notes">{{.Version}}</a> · {{.Platform}} · MIT</span>
+  <span title="config {{.ConfigDir}} · data {{.StateDir}} · log {{.Log}}">DIFFCON <a href="{{.ReleaseURL}}" target="_blank" rel="noopener" title="Release notes">{{.Version}}</a> · {{.Platform}} · MIT</span>
   <nav class="links" aria-label="Help"><a href="{{.BugURL}}" target="_blank" rel="noopener">Report a bug</a>
     <a href="{{.IdeaURL}}" target="_blank" rel="noopener">Suggest an idea</a>
     <a href="{{.Repo}}#readme" target="_blank" rel="noopener">Docs</a>
@@ -1164,7 +1167,7 @@
 
 {{define "run-result"}}<span class="{{if .Error}}bad{{else if and (eq .Agent "design") (not .Findings)}}ok{{end}}">{{if .Error}}failed{{else if eq .Agent "verifier"}}{{if .Findings}}{{plural .Findings "verdict" "verdicts"}}{{else}}a last check, nothing to verify{{end}}{{else if eq .Agent "followup"}}{{plural .Findings "earlier finding" "earlier findings"}} checked{{else if eq .Agent "summary"}}wrote the summary at the top{{else if eq .Agent "design"}}{{if .Findings}}{{plural .Findings "concern" "concerns"}}{{else}}no concerns{{end}}{{else if .Findings}}{{plural .Findings "finding" "findings"}}{{else}}nothing found{{end}}</span>{{end}}
 
-{{define "stats"}}{{template "head" (page "Stats · personal-review-bot" 0 "stats")}}
+{{define "stats"}}{{template "head" (page "Stats · DIFFCON" 0 "stats")}}
 <main class="page">
   <div class="pagehead"><div class="intro"><h1>Stats</h1>
     <p class="lede">Dry runs left out. {{if .AutoPost}}Findings the verifier confirms at {{.Threshold}}%+ certainty and of {{.AutoPost}} severity are posted automatically; the rest wait for you.{{else}}No finding is posted automatically: they all wait for you.{{end}}</p>
@@ -1265,7 +1268,7 @@
 </main>
 {{template "foot"}}{{end}}
 
-{{define "history"}}{{template "head" (page "History · personal-review-bot" 0 "history")}}
+{{define "history"}}{{template "head" (page "History · DIFFCON" 0 "history")}}
 <main class="page wide">
   <div class="pagehead"><div class="intro"><h1>History</h1><p class="lede">{{.Total}} review(s){{if gt .Pages 1}} · page {{.Page}} of {{.Pages}}{{end}}</p></div>
     <form class="filters" method="get" action="/history">
@@ -1331,7 +1334,7 @@
 {{define "text"}}<div class="inp{{if .Env}} locked{{end}}">{{if .Env}}{{template "i-lock"}}{{end}}<input class="field" id="s-{{.Key}}" name="{{.Key}}" value="{{.Value}}" autocomplete="off" spellcheck="false"{{if .Env}} disabled{{end}}></div>{{end}}
 {{define "number"}}<div class="unit"><input class="field num" type="number" id="s-{{.S.Key}}" name="{{.S.Key}}" value="{{.S.Value}}" min="{{.Min}}" max="{{.Max}}" required{{if .S.Env}} disabled{{end}}><span>{{.Unit}}</span></div>{{end}}
 
-{{define "settings"}}{{template "head" (page "Settings · personal-review-bot" 0 "settings")}}
+{{define "settings"}}{{template "head" (page "Settings · DIFFCON" 0 "settings")}}
 <main class="page wide">
   <div class="pagehead"><div class="intro"><h1>Settings</h1>
     <p class="lede">What the bot reviews, what it posts under your name, and what it may spend. Changes apply from the next
