@@ -1,5 +1,5 @@
 // The review page's decision panel: Select all / Clear all for the findings waiting, and the Post button saying what it
-// posts. Select all works on the findings the reviewer filter shows; Post counts every ticked one, shown or not. The
+// posts (without approving: Post and approve is the main button above it). Select all works on the findings the reviewer filter shows; Post counts every ticked one, shown or not. The
 // button stays hidden without JavaScript, so the page still works as plain checkboxes.
 const button = document.getElementById("select-all");
 const post = document.getElementById("post");
@@ -14,7 +14,7 @@ const sync = () => {
   if (!post) return;
   const f = boxes.filter((b) => b.checked).length, r = reminders.filter((b) => b.checked).length;
   const what = [f && count(f, "finding", "findings"), r && count(r, "reminder", "reminders")].filter(Boolean);
-  post.textContent = what.length ? "Post " + what.join(" and ") : "Post selected";
+  post.textContent = what.length ? "Post " + what.join(" and ") + " only" : "Post selected only"; // "and approve" is the button above
 };
 
 if (button) {
