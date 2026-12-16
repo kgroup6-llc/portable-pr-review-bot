@@ -587,7 +587,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p := reviewPage{Title: rev.Title + " · personal-review-bot", R: rev, Token: s.token, Msg: r.URL.Query().Get("msg"),
+	p := reviewPage{Title: rev.Title + " · DIFFCON", R: rev, Token: s.token, Msg: r.URL.Query().Get("msg"),
 		Threshold: s.cfg().Threshold, ApproveText: s.cfg().ApproveText,
 		Watermark: s.cfg().Watermark}
 	if rev.Status == store.Queued || rev.Status == store.Running {

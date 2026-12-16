@@ -374,7 +374,7 @@ func (s *server) timeline(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	p := timelinePage{Latest: reviews[0], Title: reviews[0].Title + " · personal-review-bot", Ignored: s.d.Store.IsIgnored(repo, n),
+	p := timelinePage{Latest: reviews[0], Title: reviews[0].Title + " · DIFFCON", Ignored: s.d.Store.IsIgnored(repo, n),
 		Token: s.token, Nav: home(reviews[0], false)}
 	for _, rev := range reviews {
 		fs, err := s.d.Store.Findings(rev.ID)

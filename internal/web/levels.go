@@ -122,13 +122,13 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		rows[i].On = strconv.FormatInt(rows[i].ID, 10) == open
 	}
 
-	p := indexPage{Title: "personal-review-bot", Msg: q.Get("msg"), Token: s.token, Level: level, Rows: rows, Base: base,
+	p := indexPage{Title: "DIFFCON", Msg: q.Get("msg"), Token: s.token, Level: level, Rows: rows, Base: base,
 		SpentToday: spentToday.CostUSD, SpentWeek: spentWeek.CostUSD, Threshold: s.cfg().Threshold,
 		AutoPost: s.cfg().AutoPostSeverities(), Held: s.cfg().HeldSeverities(), Failed: len(failed),
 		AutoReview: s.cfg().AutoReview}
 	// The tab title carries the count, so a pinned tab shows what waits.
 	if len(waiting) > 0 {
-		p.Title = fmt.Sprintf("(%d) personal-review-bot", len(waiting))
+		p.Title = fmt.Sprintf("(%d) DIFFCON", len(waiting))
 	}
 	p.ClosedOut, _ = s.d.Store.ClosedOut(now.Add(-24 * time.Hour))
 	p.Tiers = tiers(lv, level, len(held), len(failed), active, handled)
