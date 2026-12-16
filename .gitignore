@@ -20,3 +20,11 @@ config.env
 
 # Python bytecode (scripts/screenshots.py)
 __pycache__/
+
+# Data never belongs here: databases (the reviews, the map) and map exports. scripts/leak-guard.sh checks this in CI.
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.diffcon-map.json

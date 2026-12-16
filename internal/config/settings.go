@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/badam1/personal-review-bot/internal/atomicfile"
+	"github.com/badam1/personal-review-bot/internal/gitpath"
 )
 
 // Defaults are the settings' values when neither the environment nor config.env sets them, written as config.env
@@ -41,6 +42,9 @@ var Defaults = map[string]string{
 	"UPDATE_REPO":           "badam1/personal-review-bot",
 	"SHOW_LABELS":           "risk/,auto-risk/",
 	"LABELS_TITLE":          "",
+	"MAP":                   "0",
+	"MAP_DB":                "",
+	"MAP_CONTEXT":           "0",
 }
 
 // Values are the settings as config.env would write them: what the Settings page shows and compares a form with.
@@ -72,6 +76,9 @@ func (c Config) Values() map[string]string {
 		"UPDATE_REPO":           c.UpdateRepo,
 		"SHOW_LABELS":           strings.Join(c.ShowLabels, ","),
 		"LABELS_TITLE":          c.LabelsTitle,
+		"MAP":                   flag(c.Map),
+		"MAP_DB":                c.MapDB,
+		"MAP_CONTEXT":           flag(c.MapContext),
 	}
 }
 
@@ -142,7 +149,22 @@ func Check(name, value string) error {
 		return number(0, 100)
 	case "MAX_AGE_DAYS":
 		return number(0, 365)
-	case "AUTO_REVIEW", "AUTO_APPROVE", "SKIP_DRAFTS", "UPDATE_CHECK", "USE_CREDITS":
+	case "MAP_DB":
+		if value == "" {
+			return nil
+		}
+		if !filepath.IsAbs(value) && !strings.HasPrefix(value, "~/") || !strings.HasSuffix(value, ".db") || len(value) > 400 {
+			return errors.New("must be a full path to a .db file, e.g. ~/.local/state/personal-review-bot/map.db; empty uses that one")
+		}
+		path := value
+		if rest, ok := strings.CutPrefix(value, "~/"); ok {
+			home, _ := os.UserHomeDir()
+			path = filepath.Join(home, rest)
+		}
+		if gitpath.InsideWorkTree(path) {
+			return errors.New("must not be inside a git repository: the map describes your infrastructure, so it stays out of every repo")
+		}
+	case "AUTO_REVIEW", "AUTO_APPROVE", "SKIP_DRAFTS", "UPDATE_CHECK", "USE_CREDITS", "MAP", "MAP_CONTEXT":
 		if !slices.Contains(onOff, value) {
 			return errors.New("must be 1 or 0")
 		}

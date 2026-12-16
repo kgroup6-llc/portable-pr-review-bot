@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/badam1/personal-review-bot/internal/agents"
+	"github.com/badam1/personal-review-bot/internal/archmap"
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/datarepo"
 	"github.com/badam1/personal-review-bot/internal/diffmap"
@@ -392,6 +393,13 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	if err != nil {
 		return fail(fmt.Errorf("fetch files: %w", err))
 	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	if err := d.Store.SetFiles(id, paths); err != nil { // for the Map: where the PR lands
+		d.Log("%s: recording the changed files: %v", tag, err)
+	}
 	plan := triage.Make(pr, files, kit.Reviewers)
 	if len(plan.Agents) == 0 {
 		return fail(errors.New("no reviewer runs on this PR: none is enabled for these files (see `personal-review-bot agents`)"))
@@ -437,6 +445,9 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 		Owner: ghc.Login, Org: relatedOrg(ch.Orgs, r.Repo), Guides: formatGuides(ws.Guides, files)}
 	if len(ws.Guides) > 0 {
 		d.Log("%s: %d review guide(s) on %s", tag, len(ws.Guides), pr.BaseRef)
+	}
+	if in.Landing = landing(d.Cfg, r.Repo, paths); in.Landing != "" {
+		d.Log("%s: the reviewers are told where it lands on the map", tag)
 	}
 	if prev, err := d.Store.PreviousComplete(r.Repo, r.Number, id); err == nil && prev != nil {
 		in.PrevSHA = prev.HeadSHA
@@ -1215,4 +1226,21 @@ func AskUser(d Deps, r *store.Review) {
 			}
 		}
 	}()
+}
+
+// landing is where a PR's changed files land on the repo's infrastructure map, for the reviewers: "" unless the Map
+// and "Tell reviewers where a PR lands" are both on and the repo has a map. A map that can't be read only leaves the
+// context out; the review goes on.
+func landing(cfg config.Config, repo string, paths []string) string {
+	if !cfg.Map || !cfg.MapContext {
+		return ""
+	}
+	book, err := archmap.Cached(cfg.MapDBPath())
+	if err != nil {
+		return ""
+	}
+	if m := book.For(repo); m != nil {
+		return m.Landing(paths)
+	}
+	return ""
 }

@@ -1,0 +1,88 @@
+{
+  "maps": [
+    {
+      "repo": "acme/payments",
+      "name": "Payments",
+      "zones": [
+        {"id": "prod", "label": "Production", "kind": "account", "x": 0, "y": 0, "w": 1060, "h": 580},
+        {"id": "eu", "label": "eu-west-1", "kind": "region", "parent": "prod", "x": 20, "y": 34, "w": 1020, "h": 526},
+        {"id": "vpc", "label": "Payments VPC", "kind": "vpc", "parent": "eu", "x": 40, "y": 70, "w": 700, "h": 470},
+        {"id": "k8s", "label": "payments cluster", "kind": "cluster", "parent": "vpc", "x": 60, "y": 110, "w": 420, "h": 250},
+        {"id": "data", "label": "Data", "kind": "group", "parent": "vpc", "x": 500, "y": 110, "w": 220, "h": 410},
+        {"id": "ext", "label": "Outside", "kind": "ext", "parent": "eu", "x": 770, "y": 110, "w": 250, "h": 270}
+      ],
+      "nodes": [
+        {"id": "checkout", "label": "Checkout API", "sub": "Go · 3 pods", "zone": "k8s", "kind": "service", "criticality": "high", "x": 170, "y": 170},
+        {"id": "capture", "label": "Capture service", "sub": "Go · retries", "zone": "k8s", "kind": "service", "criticality": "critical",
+         "owner": "payments team", "notes": "Charges cards. Every capture must be idempotent: the gateway may answer late.",
+         "links": [{"label": "Runbook", "url": "https://runbooks.example.com/capture"}, {"label": "Dashboard", "url": "https://dashboards.example.com/d/capture"}],
+         "x": 350, "y": 170},
+        {"id": "jobs", "label": "Jobs worker", "sub": "queue consumer", "zone": "k8s", "kind": "service", "x": 170, "y": 290},
+        {"id": "refunds", "label": "Refunds", "sub": "Go", "zone": "k8s", "kind": "service", "criticality": "medium", "x": 350, "y": 290},
+        {"id": "ledger", "label": "Ledger DB", "sub": "Postgres 16", "zone": "data", "kind": "database", "criticality": "critical", "owner": "payments team", "x": 610, "y": 170},
+        {"id": "queue", "label": "Job queue", "sub": "Redis streams", "zone": "data", "kind": "queue", "x": 610, "y": 290},
+        {"id": "audit", "label": "Audit log", "sub": "object storage", "zone": "data", "kind": "bucket", "x": 610, "y": 410},
+        {"id": "gateway", "label": "Card gateway", "sub": "external", "zone": "ext", "kind": "external", "criticality": "high", "x": 895, "y": 170},
+        {"id": "fraud", "label": "Fraud scoring", "sub": "external", "zone": "ext", "kind": "external", "x": 895, "y": 290}
+      ],
+      "edges": [
+        {"from": "checkout", "to": "capture"}, {"from": "checkout", "to": "fraud"}, {"from": "checkout", "to": "queue"},
+        {"from": "capture", "to": "gateway"}, {"from": "capture", "to": "ledger"}, {"from": "capture", "to": "audit"},
+        {"from": "jobs", "to": "capture"}, {"from": "queue", "to": "jobs"},
+        {"from": "refunds", "to": "gateway"}, {"from": "refunds", "to": "ledger"}
+      ],
+      "rules": [
+        {"path": "^internal/gateway/", "areas": ["capture"]},
+        {"path": "^internal/checkout/", "areas": ["checkout"]},
+        {"path": "^internal/jobs/", "areas": ["jobs"]},
+        {"path": "^internal/refunds/", "areas": ["refunds"]},
+        {"path": "^migrations/", "areas": ["ledger"]},
+        {"path": "^deploy/k8s/", "areas": ["k8s"]},
+        {"path": "^deploy/", "areas": ["vpc"]}
+      ]
+    },
+    {
+      "repo": "acme/infra",
+      "name": "Infrastructure",
+      "zones": [
+        {"id": "prod", "label": "Production", "kind": "account", "x": 0, "y": 0, "w": 1100, "h": 600},
+        {"id": "eu", "label": "eu-west-1", "kind": "region", "parent": "prod", "x": 20, "y": 34, "w": 1060, "h": 546},
+        {"id": "vpc", "label": "Core VPC", "kind": "vpc", "parent": "eu", "x": 40, "y": 70, "w": 800, "h": 490},
+        {"id": "edge", "label": "Edge", "kind": "group", "parent": "vpc", "x": 60, "y": 110, "w": 220, "h": 420},
+        {"id": "cluster", "label": "core cluster", "kind": "cluster", "parent": "vpc", "x": 300, "y": 110, "w": 520, "h": 430},
+        {"id": "pools", "label": "Node pools", "kind": "group", "parent": "cluster", "x": 320, "y": 150, "w": 480, "h": 110},
+        {"id": "ext", "label": "Outside", "kind": "ext", "parent": "eu", "x": 860, "y": 110, "w": 200, "h": 300}
+      ],
+      "nodes": [
+        {"id": "dns", "label": "DNS", "sub": "hosted zone", "zone": "ext", "kind": "external", "x": 960, "y": 170},
+        {"id": "cdn", "label": "CDN", "sub": "static assets", "zone": "ext", "kind": "external", "x": 960, "y": 290},
+        {"id": "lb", "label": "Load balancer", "sub": "L7", "zone": "edge", "kind": "network", "criticality": "high", "x": 170, "y": 170},
+        {"id": "waf", "label": "WAF", "sub": "rule sets", "zone": "edge", "kind": "network", "x": 170, "y": 290},
+        {"id": "ingress", "label": "Ingress", "sub": "2 replicas", "zone": "edge", "kind": "network", "criticality": "high", "x": 170, "y": 410},
+        {"id": "apipool", "label": "API pool", "sub": "4 × general purpose", "zone": "pools", "kind": "compute", "x": 440, "y": 205},
+        {"id": "workerpool", "label": "Worker pool", "sub": "spot · 2–12", "zone": "pools", "kind": "compute", "x": 680, "y": 205},
+        {"id": "api", "label": "API", "sub": "Deployment", "zone": "cluster", "kind": "service", "criticality": "high", "x": 440, "y": 330},
+        {"id": "qworkers", "label": "Queue workers", "sub": "Deployment · autoscaled", "zone": "cluster", "kind": "service", "criticality": "high",
+         "owner": "platform team", "links": [{"label": "Runbook", "url": "https://runbooks.example.com/queue-workers"}], "x": 680, "y": 330},
+        {"id": "monitoring", "label": "Monitoring", "sub": "metrics · logs", "zone": "cluster", "kind": "service", "x": 440, "y": 460},
+        {"id": "secrets", "label": "Secrets", "sub": "synced from a vault", "zone": "cluster", "kind": "service", "criticality": "critical", "x": 680, "y": 460}
+      ],
+      "edges": [
+        {"from": "dns", "to": "lb"}, {"from": "cdn", "to": "lb"}, {"from": "lb", "to": "waf"}, {"from": "waf", "to": "ingress"},
+        {"from": "ingress", "to": "api"}, {"from": "api", "to": "qworkers"}, {"from": "api", "to": "secrets"},
+        {"from": "qworkers", "to": "secrets"}, {"from": "apipool", "to": "api"}, {"from": "workerpool", "to": "qworkers"},
+        {"from": "monitoring", "to": "qworkers"}
+      ],
+      "rules": [
+        {"path": "^deploy/nodepools\\.tf$", "areas": ["pools"]},
+        {"path": "^deploy/workers\\.tf$", "areas": ["workerpool", "qworkers"]},
+        {"path": "^k8s/queue-workers/", "areas": ["qworkers"]},
+        {"path": "^k8s/api/", "areas": ["api"]},
+        {"path": "^deploy/ingress/", "areas": ["ingress"]},
+        {"path": "^deploy/network/", "areas": ["vpc"]},
+        {"path": "^monitoring/", "areas": ["monitoring"]},
+        {"path": "^deploy/", "areas": ["prod"]}
+      ]
+    }
+  ]
+}

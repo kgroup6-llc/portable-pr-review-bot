@@ -179,7 +179,9 @@ CREATE TABLE IF NOT EXISTS ignored_prs (repo TEXT NOT NULL, number INTEGER NOT N
 CREATE TABLE IF NOT EXISTS prs (
   repo TEXT NOT NULL, number INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '',
   changed_at TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (repo, number));
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS review_files (review_id INTEGER NOT NULL REFERENCES reviews (id), path TEXT NOT NULL,
+  PRIMARY KEY (review_id, path));`
 
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -1123,4 +1125,42 @@ func (s *Store) queryFindings(query string, args ...any) ([]Finding, error) {
 		out = append(out, f)
 	}
 	return out, rows.Err()
+}
+
+// SetFiles records the paths a review's PR changes, in place of what was recorded before: what the Map uses to find
+// where the PR lands.
+func (s *Store) SetFiles(reviewID int64, paths []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	if _, err := tx.Exec(`DELETE FROM review_files WHERE review_id = ?`, reviewID); err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO review_files (review_id, path) VALUES (?, ?)`, reviewID, p); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Files is the paths a review's PR changes, sorted, and whether they were recorded (a review from before they were,
+// or one whose files haven't been read yet, has none).
+func (s *Store) Files(reviewID int64) ([]string, bool, error) {
+	rows, err := s.db.Query(`SELECT path FROM review_files WHERE review_id = ? ORDER BY path`, reviewID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, false, err
+		}
+		out = append(out, p)
+	}
+	return out, len(out) > 0, rows.Err()
 }

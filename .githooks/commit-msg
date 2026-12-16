@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses a commit message that holds a denylisted term (see scripts/leak-guard.sh).
+exec "$(git rev-parse --show-toplevel)/scripts/leak-guard.sh" --message "$1"

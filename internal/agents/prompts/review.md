@@ -17,6 +17,10 @@ Start with these. Read every guide that covers a file this PR changes and falls 
 the files it points to for reviewing, such as an antipattern catalog or a checklist. Then check every changed file it
 covers against them. A guide without the mark may still cover a file: judge from its description.
 
+{{end}}{{if .Landing}}Where this PR lands, from @{{.Owner}}'s own map of their infrastructure (so you can rely on it):
+{{.Landing}}
+Weigh what can break there and downstream of it; a component marked [critical] or [high] needs the closer look.
+
 {{end}}PR {{.Repo}}#{{.Number}}: "{{.Title}}" by @{{.Author}} ({{.Head}} → {{.Base}})
 
 Description:

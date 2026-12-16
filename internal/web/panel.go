@@ -49,6 +49,7 @@ type panelView struct {
 	Runs        []store.Run
 	RunCost     float64
 	Facts       []fact
+	Land        *landView // where it lands on the repo's map (nil: no map, or the Map is off)
 }
 
 // moveView is the panel's first card: what you can do now.
@@ -111,6 +112,7 @@ func (s *server) panel(id int64, ctx panelCtx) *panelView {
 	}
 	slices.SortStableFunc(p.Runs, func(a, b store.Run) int { return runOrder(a.Agent) - runOrder(b.Agent) })
 	p.Facts = facts(*rev)
+	p.Land = s.landing(*rev)
 	p.Events = s.prTimeline(*rev)
 
 	switch rev.Status {

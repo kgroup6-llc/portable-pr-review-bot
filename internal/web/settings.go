@@ -49,6 +49,7 @@ type settingsPage struct {
 	Moved         string // where a saved ADDR moves the page once the bot restarts ("": it is where it is)
 	Restart       string // the command that restarts the bot on this computer ("" = unknown)
 	Files         []fileRow
+	Map           mapSettings // Settings › Map: the map database and what it holds
 }
 
 // setting is one config.env setting as the page shows it.
@@ -105,6 +106,7 @@ var editable = []struct{ name, label string }{
 	{"THRESHOLD", "Certainty needed"}, {"AUTO_APPROVE", "Approve on its own"}, {"APPROVE_TEXT", "Approval message"}, {"WATERMARK", "Signature"},
 	{"USE_CREDITS", "Use usage credits"}, {"SAVE_AT", "Cheaper models from"}, {"MIN_AT", "Cheapest from"}, {"AGENT_TIMEOUT_MINUTES", "Time limit per reviewer"},
 	{"SHOW_LABELS", "PR labels to show"}, {"LABELS_TITLE", "Column heading"}, {"ADDR", "Address"}, {"UPDATE_CHECK", "Look for new releases"},
+	{"MAP", "Show the map"}, {"MAP_CONTEXT", "Tell reviewers where a PR lands"}, {"MAP_DB", "Map database"},
 }
 
 // shownDefault says each default in words, as the page writes it under the setting.
@@ -113,6 +115,7 @@ var shownDefault = map[string]string{
 	"AUTO_POST": "low and medium", "THRESHOLD": "80%", "AUTO_APPROVE": "on", "APPROVE_TEXT": "LGTM :+1:", "WATERMARK": "🤖 personal-review-bot",
 	"USE_CREDITS": "off", "SAVE_AT": "50%", "MIN_AT": "70%", "AGENT_TIMEOUT_MINUTES": "20 minutes", "SHOW_LABELS": "risk/, auto-risk/",
 	"LABELS_TITLE": "named after the labels", "ADDR": "127.0.0.1:12346", "UPDATE_CHECK": "on", "UPDATE_REPO": "badam1/personal-review-bot",
+	"MAP": "off", "MAP_CONTEXT": "off", "MAP_DB": "map.db in the state folder",
 }
 
 // promptWhat says what each prompt is for.
@@ -160,7 +163,8 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, p settingsPag
 // settingsPage builds the page for the settings in values: the saved ones, or a form that wasn't saved.
 func (s *server) settingsPage(ctx context.Context, saved config.Config, values map[string]string) settingsPage {
 	p := settingsPage{Token: s.token, File: tilde(saved.File()), F: map[string]setting{}, Usage: -1,
-		Restart: restartCommand(), HighOn: slices.Contains(saved.AutoPost, "high"), AutoApproveAt: pipeline.AutoApproveAt}
+		Restart: restartCommand(), HighOn: slices.Contains(saved.AutoPost, "high"), AutoApproveAt: pipeline.AutoApproveAt,
+		Map: s.mapSettings()}
 	for name, def := range config.Defaults {
 		p.F[name] = setting{Key: name, Name: "PERSONAL_REVIEW_BOT_" + name, Value: values[name], Default: def, Shown: shownDefault[name],
 			Env: config.FromEnv(name), Changed: values[name] != def}
