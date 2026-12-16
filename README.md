@@ -62,12 +62,16 @@ They aren't notarized: on macOS, run `xattr -d com.apple.quarantine personal-rev
 ## Use
 
 Open <http://localhost:12346>. The bar on every page shows what is running, whether the bot is watching GitHub, how
-full your Claude plan is, and the version menu.
+full your Claude plan is, the Auto-review and Auto-approve switches, and the version menu.
 
 ![A review: what the PR does, a design concern, a finding with its code, and your decision](docs/screenshots/review.png)
 
-- **Reviews**: what needs you, what is running and the step it's on, failed reviews to retry, and the latest ones. A
-  PR that is merged or closed on GitHub before you decide leaves "Needs you" on its own, and the page says so.
+- **Reviews**: every PR on one of four levels, a pyramid with the most urgent at its top: **Needs you**, **Stuck**
+  (held back or failed, to start or retry), **In progress** (running, with the step it's on, or queued) and **Handled
+  today**. The page lists one level and opens a PR in a side panel: your move first (tick the findings to post, then
+  send), then the PR's timeline, the rest folded away. A decision opens the next PR; ↑ ↓ move, 1–4 switch level, Esc
+  closes the panel. A PR that is merged or closed on GitHub before you decide leaves "Needs you" on its own, and the
+  page says so.
 - **A review**: each finding with the code around it and the verifier's certainty. Tick what to post (and edit it),
   then post, approve, or both. A posted finding that turned out wrong can be marked wrong; later reviews are told.
 - **Re-reviews** count the earlier findings ("3 fixed, 1 still open") and let you remind the author of the open ones,
@@ -75,8 +79,8 @@ full your Claude plan is, and the version menu.
 - **Deep review** reviews the PR again as if it were large (Opus, the design review, no savings), for a small PR that
   deserves more.
 - **History** has every review, with each PR's state on GitHub (open, draft, merged or closed, with GitHub's icons),
-  filtered by repo, author, status or that state; **Stats** has spend and what became of findings, by reviewer,
-  model, PR size and repo.
+  filtered by repo, author, status or that state, and opens one in the same side panel; **Stats** shows where the
+  week's reviews ended up, then spend and what became of findings, by reviewer, model, PR size and repo.
 - **Settings**: see [below](#settings).
 
 From a terminal:

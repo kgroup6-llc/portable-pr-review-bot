@@ -4,8 +4,8 @@
 // is gone — so you never open one for a PR that's already merged. Served from this origin; the CSP allows no inline
 // script, and /waiting.json is a same-origin fetch. These are GitHub reads, not Claude runs.
 (() => {
-  const cards = () => [...document.querySelectorAll(".ticket[data-id]")];
-  if (!cards().length) return; // only the inbox has waiting cards
+  const cards = () => [...document.querySelectorAll("[data-waiting][data-id]")];
+  if (!cards().length) return; // only Needs you lists waiting PRs
 
   let busy = false;
   const poll = async () => {
@@ -18,7 +18,10 @@
       if (!res.ok) return;
       const waiting = new Set(((await res.json()).waiting || []).map(String));
       if (here.some((c) => !waiting.has(c.dataset.id))) {
-        location.reload(); // a card's PR is merged/closed (or it was decided elsewhere): re-render without it
+        // a PR is merged/closed (or was decided elsewhere): re-render without it, unless you have ticked something
+        // in the side panel, which a reload would lose; then hud.js offers the reload instead
+        if (document.querySelector("[data-keep]")) document.dispatchEvent(new Event("prb:stale"));
+        else location.reload();
       }
     } catch (_) {
       // the daemon is busy or restarting: try again next round
