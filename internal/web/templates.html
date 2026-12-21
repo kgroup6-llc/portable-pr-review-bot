@@ -70,6 +70,10 @@
   .brand { display: flex; align-items: center; gap: 10px; min-height: 40px; color: var(--text); font-weight: 600; font-size: 13px; }
   .brand:hover { color: var(--text); text-decoration: none; }
   .brand .wm { font-size: 14px; font-weight: 700; letter-spacing: .07em; } .brand .wm b { color: var(--accent); font-weight: 700; }
+  .brand .lvl.l2 { background: var(--red); box-shadow: 0 0 10px rgba(255,93,108,.4); }
+  .brand .lvl.l3 { background: var(--accent); box-shadow: 0 0 10px rgba(94,230,255,.35); }
+  .brand .lvl.l4 { background: #8593a0; box-shadow: none; }
+  .brand .lvl.l0 { background: transparent; border: 1px solid var(--s2); color: var(--sub); box-shadow: none; }
   .brand .lvl { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: -4px; border-radius: 5px;
                 background: var(--peach); color: var(--base); font: 700 11px/1 var(--mono); box-shadow: 0 0 10px rgba(255,181,71,.35); }
   .nav { display: flex; gap: 2px; }
@@ -812,15 +816,16 @@
 {{define "gh-comment"}}<a class="btn tiny out" href="{{.}}" target="_blank" rel="noopener">{{template "i-comment"}}View comment{{template "i-ext"}}</a>{{end}}
 {{define "icon-down"}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa0ac" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>{{end}}
 
-{{define "top"}}<header class="top">
-  <a class="brand" href="/" aria-label="DIFFCON home">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl" aria-hidden="true">1</span></a>
+{{define "top"}}{{$h := header}}<header class="top">
+  {{with $h}}<a class="brand" href="/" aria-label="DIFFCON level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}. Home" title="Level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl l{{.Level}}" aria-hidden="true">{{if .Level}}{{.Level}}{{else}}?{{end}}</span></a>
+  {{else}}<a class="brand" href="/" aria-label="DIFFCON home">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span></a>{{end}}
   <nav class="nav" aria-label="Main">
     <a href="/"{{if eq .Nav "reviews"}} aria-current="page"{{end}}>Reviews</a>
     <a href="/history"{{if eq .Nav "history"}} aria-current="page"{{end}}>History</a>
     <a href="/stats"{{if eq .Nav "stats"}} aria-current="page"{{end}}>Stats</a>
   </nav>
   <div class="grow"></div>
-  <div class="status">{{with header}}
+  <div class="status">{{with $h}}
     {{$run := and .Lead (eq .Lead.Status "running")}}<a class="chip work" href="/#running" data-running-pill data-status="{{with .Lead}}{{.Status}}{{end}}"{{if not .Running}} hidden{{end}}>
       <span class="spin" aria-hidden="true">{{if $run}}✻{{else}}·{{end}}</span><span class="verb">{{if $run}}Working…{{else}}Waiting in line…{{end}}</span>
       <span class="sub"><span class="count-n">{{.Running}}</span> running</span></a>
@@ -963,7 +968,7 @@
           <ul>{{range .}}<li>{{template "pr-icon" .PR}}<a href="/r/{{.ID}}">{{.Title}}</a>
             <span class="sub"><span class="mono">{{repoName .Repo}}#{{.Number}}</span> · {{prTitle .PR}}</span></li>{{end}}</ul></details>{{end}}{{end}}
         {{if eq .Level "stuck"}}{{if .Failed}}<p class="fine">A retry reviews the PR's latest commit, the same way the failed attempt would have.</p>{{end}}{{end}}
-        <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> next PR · <kbd>1</kbd>–<kbd>4</kbd> switch level · <kbd>Esc</kbd> closes the panel</p>
+        <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> next PR · <kbd>1</kbd>–<kbd>4</kbd> switch level · <kbd>Esc</kbd> closes the panel · <kbd data-mod>⌘</kbd><kbd>↵</kbd> does your move</p>
       </div>
     </section>
 
