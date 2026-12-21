@@ -68,8 +68,21 @@ func TestMapView(t *testing.T) {
 	if strings.Contains(page, `data-num="3"`) {
 		t.Error("the PR off the map got a pin number")
 	}
-	if !strings.Contains(rec.Header().Get("Set-Cookie"), "prb_view=map") {
-		t.Errorf("asking for the map view doesn't remember it: %q", rec.Header().Get("Set-Cookie"))
+	// The map view's own links keep it: the rows, the levels and (through Base) the side panel's.
+	want(t, page, `href="/?level=needs&amp;view=map&amp;open=`, `href="/?level=stuck&amp;view=map"`)
+	if strings.Contains(rec.Header().Get("Set-Cookie"), "prb_view=map") {
+		t.Error("the map view is remembered, so the home page would open on it")
+	}
+	// The home page opens on the list, whatever was shown before, and an older build's remembered view is forgotten.
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:12346/", nil)
+	req.AddCookie(&http.Cookie{Name: "prb_view", Value: "map"})
+	home := httptest.NewRecorder()
+	s.h.ServeHTTP(home, req)
+	if body := home.Body.String(); strings.Contains(body, `id="stage"`) || !strings.Contains(body, `class="vswitch"`) {
+		t.Error("the home page didn't open on the list")
+	}
+	if c := home.Header().Get("Set-Cookie"); !strings.Contains(c, "prb_view=") || !strings.Contains(c, "Max-Age=0") {
+		t.Errorf("the remembered view isn't cleared: %q", c)
 	}
 
 	_, list := s.get("/?level=needs&view=list")
@@ -243,3 +256,45 @@ func itoa(id int64) string { return strconv.FormatInt(id, 10) }
 
 // mkGit makes dir look like a git work tree.
 func mkGit(dir string) error { return os.Mkdir(filepath.Join(dir, ".git"), 0o755) }
+
+// One PR on its repo's map, over the page: the review page and the side panel link to it, the overlay carries the PR's
+// pins and outlines what lies downstream, and without script the same address is a page of its own.
+func TestReviewMap(t *testing.T) {
+	s := mapSite(t)
+	id := s.review(231, store.AwaitingYou, "1 need you")
+	_ = s.st.SetFiles(id, []string{"deploy/workers.tf", "docs/runbook.md"})
+	at := "/r/" + itoa(id) + "/map"
+
+	_, page := s.get("/r/" + itoa(id))
+	want(t, page, "Where it lands", `href="`+at+`" data-map-open`, "Show on the map")
+	_, panel := s.get("/?level=needs&open=" + itoa(id))
+	want(t, panel, `href="`+at+`" data-map-open`)
+
+	code, frag := s.get(at + "?frag=1")
+	if code != http.StatusOK {
+		t.Fatalf("the overlay: %d", code)
+	}
+	want(t, frag, `data-mode="overlay"`, `data-pins="workerpool,qworkers"`, `data-level="needs"`, ` down" data-id="`,
+		`class="map-svg"`, `data-map-close`, "Worker pool")
+	if strings.Contains(frag, "<html") || strings.Contains(frag, `id="stage"`) {
+		t.Error("the overlay is a fragment, with no page around it and no second id=stage")
+	}
+	code, full := s.get(at)
+	if code != http.StatusOK || !strings.Contains(full, "<html") || !strings.Contains(full, `data-mode="overlay"`) ||
+		!strings.Contains(full, `src="/map.js"`) {
+		t.Errorf("without script the map is a page of its own: %d", code)
+	}
+
+	// No map for the repo, or the Map off: nothing to open.
+	other, _ := s.st.Insert(&store.Review{Repo: "acme/mobile", Number: 9, Title: "PR 9", Author: "dev", HeadSHA: "aaa", Status: store.Running})
+	if code, _ := s.get("/r/" + itoa(other) + "/map?frag=1"); code != http.StatusNotFound {
+		t.Errorf("a repo without a map: %d", code)
+	}
+	if _, page := s.get("/r/" + itoa(other)); strings.Contains(page, "data-map-open") {
+		t.Error("a repo without a map offers its map")
+	}
+	s.srv.d.Cfg.Map = false
+	if code, _ := s.get(at + "?frag=1"); code != http.StatusNotFound {
+		t.Errorf("the Map off: %d", code)
+	}
+}

@@ -261,6 +261,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /update", s.startUpdate)
 	mux.HandleFunc("POST /update/check", s.checkUpdate)
 	mux.HandleFunc("GET /r/{id}", s.review)
+	mux.HandleFunc("GET /r/{id}/map", s.reviewMap)
 	mux.HandleFunc("POST /r/{id}", s.act)
 	mux.HandleFunc("GET /active.json", s.active)
 	mux.HandleFunc("GET /waiting.json", s.waiting)
@@ -315,6 +316,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 }
 
 type reviewPage struct {
+	Land                         *landView // where it lands on the repo's map (nil: no map, or the Map is off)
 	Title                        string
 	Refresh                      int // while the review is queued or running
 	R                            *store.Review
@@ -600,7 +602,7 @@ func (s *server) review(w http.ResponseWriter, r *http.Request) {
 	}
 	p := reviewPage{Title: rev.Title + " · DIFFCON", R: rev, Token: s.token, Msg: r.URL.Query().Get("msg"),
 		Threshold: s.cfg().Threshold, ApproveText: s.cfg().ApproveText,
-		Watermark: s.cfg().Watermark}
+		Watermark: s.cfg().Watermark, Land: s.landing(*rev)}
 	if rev.Status == store.Queued || rev.Status == store.Running {
 		p.Refresh = 15
 	}

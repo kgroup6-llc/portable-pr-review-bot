@@ -160,6 +160,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+    if (document.querySelector("dialog[open]")) return; // the map over the page has the keys; Esc closes it
     const t = e.target;
     if (t.closest?.("input, textarea, select, [contenteditable=true], .drawer, details.vmenu[open]")) return;
     if (!rows().length && !cp) return;
@@ -171,7 +172,7 @@
         if (!cp) return;
         const level = ["needs", "stuck", "progress", "handled"][Number(e.key) - 1];
         if (held() && !confirm("Leave what you ticked on this PR?")) return;
-        location.href = "/?level=" + level;
+        location.href = "/?level=" + level + (new URLSearchParams(location.search).get("view") === "map" ? "&view=map" : "");
         break;
       }
     }
@@ -188,4 +189,19 @@
       });
     });
   }
+
+  // "Show on the map" (the side panel, the review page): the repo's map with this PR on it, over the page. map.js loads
+  // the first time it is needed; without script, or if it can't load, the link opens the map as a page of its own.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("[data-map-open]");
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const href = a.getAttribute("href");
+    if (window.prbMap) { window.prbMap.open(href); return; }
+    const s = document.createElement("script");
+    s.src = "/map.js";
+    s.onload = () => (window.prbMap ? window.prbMap.open(href) : (location.href = href));
+    s.onerror = () => { location.href = href; };
+    document.head.append(s);
+  });
 })();

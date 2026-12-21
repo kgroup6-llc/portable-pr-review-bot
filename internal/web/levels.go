@@ -122,7 +122,6 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 			open = strconv.FormatInt(rows[0].ID, 10)
 		}
 	}
-	base := "/?level=" + level
 	rows := lv[level]
 	v, asked := viewOf(w, r)
 	book := s.book()
@@ -130,6 +129,14 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	if !mapOn {
 		v = "list"
 	}
+	// The list is the default; the map view's own links (rows, levels, the side panel's) keep asking for the map, so it
+	// stays while you work in it, and the home page opens on the list again.
+	keep := ""
+	if v == "map" {
+		keep = "&view=map"
+	}
+	levelBase := "/?level=" + level
+	base := levelBase + keep
 	for i := range rows {
 		rows[i].Href = base + "&open=" + strconv.FormatInt(rows[i].ID, 10)
 		rows[i].On = strconv.FormatInt(rows[i].ID, 10) == open
@@ -140,10 +147,10 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		m := pickMap(book, rows, asked)
 		mv = newMapView(m)
 		mv.Pinned, mv.Other = s.pinRows(rows, book, m)
-		mv.Choices = mapChoices(book, rows, m, base+"&view=map")
+		mv.Choices = mapChoices(book, rows, m, base)
 	}
 	p := indexPage{Title: "DIFFCON", Msg: q.Get("msg"), Token: s.token, Level: level, Rows: rows, Base: base,
-		View: v, MapOn: mapOn, ListHref: base + "&view=list", MapHref: base + "&view=map", Map: mv,
+		View: v, MapOn: mapOn, ListHref: levelBase, MapHref: levelBase + "&view=map", Map: mv,
 		SpentToday: spentToday.CostUSD, SpentWeek: spentWeek.CostUSD, Threshold: s.cfg().Threshold,
 		AutoPost: s.cfg().AutoPostSeverities(), Held: s.cfg().HeldSeverities(), Failed: len(failed),
 		AutoReview: s.cfg().AutoReview}
@@ -152,7 +159,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		p.Title = fmt.Sprintf("(%d) DIFFCON", len(waiting))
 	}
 	p.ClosedOut, _ = s.d.Store.ClosedOut(now.Add(-24 * time.Hour))
-	p.Tiers = tiers(lv, level, len(held), len(failed), active, handled)
+	p.Tiers = tiers(lv, level, len(held), len(failed), active, handled, keep)
 	p.Heads, p.ListTitle, p.ListSub, p.Empty = levelText(level)
 
 	if id, err := strconv.ParseInt(open, 10, 64); err == nil {
@@ -236,7 +243,7 @@ func (s *server) sortLevels(waiting, held, failed, active, handled []store.Revie
 }
 
 // tiers lays the four levels out as the pyramid's bands.
-func tiers(lv levels, on string, held, failed int, active, handled []store.Review) []tierView {
+func tiers(lv levels, on string, held, failed int, active, handled []store.Review, keep string) []tierView {
 	running, auto := 0, 0
 	for _, r := range active {
 		if r.Status == store.Running {
@@ -269,7 +276,7 @@ func tiers(lv levels, on string, held, failed int, active, handled []store.Revie
 	for i, k := range levelOrder {
 		n := len(lv[k])
 		out[i] = tierView{Key: k, Label: labels[k], Sub: subs[k], Count: n, On: k == on,
-			Hot: n > 0 && (k == levelNeeds || k == levelStuck), Href: "/?level=" + k}
+			Hot: n > 0 && (k == levelNeeds || k == levelStuck), Href: "/?level=" + k + keep}
 	}
 	return out
 }

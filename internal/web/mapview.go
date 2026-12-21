@@ -124,8 +124,9 @@ type zoneView struct {
 
 type nodeView struct {
 	archmap.Node
-	Left, Top    int // the box
-	LabelY, SubY int // text baselines
+	Left, Top    int  // the box
+	LabelY, SubY int  // text baselines
+	Down         bool // downstream of the PR the map is opened for (the overlay)
 }
 
 type edgeView struct{ From, To, D string }
@@ -203,23 +204,21 @@ func edgePath(a, b archmap.Node) string {
 	return fmt.Sprintf("M%d %dC%d %d %d %d %d %d", a.X, y1, a.X, my, b.X, my, b.X, y2)
 }
 
-// viewOf is the main page's view, list or map: the query's, else the one remembered in a cookie. Asking for one by the
-// query remembers it.
+// viewOf is the main page's view, list or map. The list is the default: the map shows only when the link asks for it
+// (view=map), and the map view's own links keep asking, so the home page always opens on the list. Which map to show,
+// when there are several, is remembered.
 func viewOf(w http.ResponseWriter, r *http.Request) (v, repo string) {
 	v, repo = r.URL.Query().Get("view"), r.URL.Query().Get("map")
-	remember := func(name, value string) {
-		http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true,
-			SameSite: http.SameSiteStrictMode})
-	}
-	if v == "map" || v == "list" {
-		remember("prb_view", v)
-	} else if c, err := r.Cookie("prb_view"); err == nil && (c.Value == "map" || c.Value == "list") {
-		v = c.Value
-	} else {
+	if v != "map" {
 		v = "list"
 	}
+	if _, err := r.Cookie("prb_view"); err == nil { // an earlier build remembered the view for a year: forget it
+		http.SetCookie(w, &http.Cookie{Name: "prb_view", Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+			SameSite: http.SameSiteStrictMode})
+	}
 	if repo != "" {
-		remember("prb_map", repo)
+		http.SetCookie(w, &http.Cookie{Name: "prb_map", Value: repo, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true,
+			SameSite: http.SameSiteStrictMode})
 	} else if c, err := r.Cookie("prb_map"); err == nil {
 		repo = c.Value
 	}
@@ -302,6 +301,7 @@ func mapChoices(b *archmap.Book, rows []levelRow, on *archmap.Map, base string) 
 // landView is the side panel's "Where it lands".
 type landView struct {
 	Map     string // the map's title
+	MapURL  string // the repo's map with this PR's pins, over the page
 	Summary string
 	Areas   []landArea
 	Down    []string // components downstream along the map's arrows
@@ -322,7 +322,7 @@ func (s *server) landing(r store.Review) *landView {
 	if m == nil {
 		return nil
 	}
-	v := &landView{Map: m.Title()}
+	v := &landView{Map: m.Title(), MapURL: fmt.Sprintf("/r/%d/map", r.ID)}
 	files, known := s.filesOf(r)
 	if !known {
 		v.Reading, v.Summary = true, "reading the changed files…"
@@ -380,3 +380,70 @@ func mapIDs(rows []levelRow) []string {
 
 // maxBody caps every posted form, before its token is even read: a map file of archmap.MaxFile and the form around it.
 const maxBody = 6 << 20
+
+// mapOverlay is one PR on its repo's map: its pins, and what lies downstream of them.
+type mapOverlay struct {
+	ID         int64
+	Ref, Title string
+	Back       string // where Close goes without script: the review
+	Level      string // the PR's level, for the pin's colour
+	Pins       string // the areas it touches, comma-separated
+	Reading    bool   // its changed files aren't known yet
+	Map        *mapView
+	Land       *landView
+}
+
+// reviewMap is /r/{id}/map: the repo's map with this PR's pins and the components downstream of them outlined. With
+// ?frag=1 it is the overlay the review page and the side panel open over the page; without script it is a page.
+func (s *server) reviewMap(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	rev, err := s.d.Store.Get(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	m := s.book().For(rev.Repo)
+	if m == nil {
+		http.Error(w, "No map for this PR's repo, or the Map is off (Settings › Map).", http.StatusNotFound)
+		return
+	}
+	files, known := s.filesOf(*rev)
+	areas := m.Areas(files)
+	ids := make([]string, len(areas))
+	for i, a := range areas {
+		ids[i] = a.ID
+	}
+	v := newMapView(m)
+	down := map[string]bool{}
+	for _, n := range m.Downstream(areas) {
+		down[n.ID] = true
+	}
+	for i := range v.Nodes {
+		v.Nodes[i].Down = down[v.Nodes[i].ID]
+	}
+	ov := mapOverlay{ID: rev.ID, Ref: fmt.Sprintf("%s#%d", repoName(rev.Repo), rev.Number), Title: rev.Title,
+		Back: fmt.Sprintf("/r/%d", rev.ID), Level: levelKey(rev.Status), Pins: strings.Join(ids, ","), Reading: !known,
+		Map: v, Land: s.landing(*rev)}
+	if r.URL.Query().Get("frag") == "1" {
+		s.render(w, "map-overlay", ov)
+		return
+	}
+	s.render(w, "map-page", ov)
+}
+
+// levelKey is the level a review sits on, for the colour of its pin.
+func levelKey(status string) string {
+	switch status {
+	case store.AwaitingYou:
+		return levelNeeds
+	case store.Held, store.Failed:
+		return levelStuck
+	case store.Queued, store.Running:
+		return levelProgress
+	}
+	return levelHandled
+}
