@@ -108,11 +108,18 @@ func (u *updater) Start() (string, error) {
 	u.target.Store(rel.Version)
 	update.SetState(u.d.Store, "starting the update to "+rel.Version)
 	go func() {
+		// A panic while installing is a failed update, as an error is: the daemon goes on with the running binary.
+		defer func() {
+			if p := recover(); p != nil {
+				err := panics.Caught("update to "+rel.Version, p)
+				update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))
+				u.d.Log("update to %s failed: %v", rel.Version, err)
+				u.busy.Store(false)
+			}
+		}()
+
 		step := func(s string) { update.SetState(u.d.Store, s) }
-		install := func() error {
-			return update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step)
-		}
-		if err := panics.Do("update", install); err != nil {
+		if err := update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step); err != nil {
 			update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))
 			u.d.Log("update to %s failed: %v", rel.Version, err)
 			u.busy.Store(false)
