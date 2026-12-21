@@ -13,16 +13,26 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/badam1/personal-review-bot/internal/gitpath"
 )
 
 // The whole configuration is checked before the bot runs on it: config.env, the PERSONAL_REVIEW_BOT_* environment that
 // overrides it, and every channel file. Loading stays lenient (a value that can't be read is its default), so it is
-// here that a mistake is caught: an unknown or misspelt setting, a line that isn't a setting, a setting given twice, a
-// number out of range, a switch that isn't 1 or 0, an org or repo pattern GitHub or the router can't use, a list split
-// on the wrong character, two channels that clash. Each problem names the file, the line, the setting and what to
-// write instead. The bot refuses to start on a configuration with a problem, and the Settings page to save one.
+// here that a mistake is caught. What is found is one of two kinds:
+//
+//   - A problem: the bot can't read the setting, or would quietly take it to mean something else. An unknown or
+//     misspelt setting, a line that isn't one, a number that isn't a number, a switch that isn't 1 or 0, an org or a
+//     repo pattern GitHub or the router can't use, a relative path, two channels that clash, a selected channel whose
+//     login or App isn't there. The daemon doesn't run reviews on such a configuration: it serves the page in safe
+//     mode, to fix it. The other commands refuse to start.
+//   - A note: the setting is read and used, but it is outside what the Settings page offers (a number out of its range,
+//     an address other than 127.0.0.1), or it is no longer used, or given twice. The bot runs; the log and the Settings
+//     page say it.
+//
+// Each names the file, the line, the setting and what to write instead, never a secret's value.
 
-// Problem is one thing wrong in the configuration.
+// Problem is one thing found in the configuration: a problem, or a note.
 type Problem struct {
 	File string // "config.env", "channels/<name>.env", "channels" (the set of them), or "environment"
 	Line int    // the line in File; 0 when it isn't one line's
@@ -56,15 +66,15 @@ func (ps Problems) Error() string {
 	return fmt.Sprintf("the configuration has %d %s:\n  %s", len(ps), noun, strings.Join(lines, "\n  "))
 }
 
-// ValidateDir checks the configuration in directory dir: nil when there is nothing wrong, else Problems. Notes are
-// what is fine to run with but worth tidying (a setting no longer used), for the log.
-func ValidateDir(dir string) (notes []string, err error) {
+// ValidateDir checks the configuration in directory dir. err is nil when there is no problem, else Problems; notes are
+// what runs as it is but is worth tidying.
+func ValidateDir(dir string) (notes Problems, err error) {
 	return ValidateWith(dir, nil, nil)
 }
 
 // ValidateWith checks the configuration in dir as it would be once the Settings page has saved set and unset to
 // config.env (see Save): what it is about to write is checked with everything it isn't.
-func ValidateWith(dir string, set map[string]string, unset []string) (notes []string, err error) {
+func ValidateWith(dir string, set map[string]string, unset []string) (notes Problems, err error) {
 	v := &validation{}
 	global := v.global(dir, set, unset)
 	v.channels(dir, global)
@@ -74,13 +84,32 @@ func ValidateWith(dir string, set map[string]string, unset []string) (notes []st
 	return v.notes, nil
 }
 
-type validation struct {
-	problems Problems
-	notes    []string
+// NewProblems are the problems in after that before didn't have (the same file, setting and message, wherever the
+// line has moved to): what a save would add. A save into a configuration that already has problems (in safe mode)
+// may fix some of them, so only what it adds refuses it.
+func NewProblems(before, after error) Problems {
+	var b, a Problems
+	errors.As(before, &b)
+	errors.As(after, &a)
+	var out Problems
+	for _, p := range a {
+		if !slices.ContainsFunc(b, func(q Problem) bool { return q.File == p.File && q.Key == p.Key && q.Msg == p.Msg }) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
-func (v *validation) add(file string, line int, key, format string, args ...any) {
+type validation struct {
+	problems, notes Problems
+}
+
+func (v *validation) problem(file string, line int, key, format string, args ...any) {
 	v.problems = append(v.problems, Problem{File: file, Line: line, Key: key, Msg: fmt.Sprintf(format, args...)})
+}
+
+func (v *validation) note(file string, line int, key, format string, args ...any) {
+	v.notes = append(v.notes, Problem{File: file, Line: line, Key: key, Msg: fmt.Sprintf(format, args...)})
 }
 
 // setting is one KEY=value line of a file, as readEnvFile reads it.
@@ -97,21 +126,25 @@ func (v *validation) readSettings(path, file string) []setting {
 		return nil
 	}
 	if err != nil {
-		v.add(file, 0, "", "can't be read: %v", err)
+		v.problem(file, 0, "", "can't be read: %v", err)
 		return nil
 	}
 	defer f.Close()
 	var out []setting
 	sc := bufio.NewScanner(f)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
+		text := sc.Text()
+		if n == 1 {
+			text = strings.TrimPrefix(text, bom)
+		}
+		line := strings.TrimSpace(text)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
 		key = strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(key, "export ")), envPrefix)
 		if !ok || !settingName.MatchString(key) {
-			v.add(file, n, "", "is not a setting: write NAME=value, or start the line with # to keep it as a note")
+			v.problem(file, n, "", "is not a setting: write NAME=value, or start the line with # to keep it as a note")
 			continue
 		}
 		value = strings.TrimSpace(value)
@@ -121,7 +154,7 @@ func (v *validation) readSettings(path, file string) []setting {
 		out = append(out, setting{n, key, value})
 	}
 	if err := sc.Err(); err != nil {
-		v.add(file, 0, "", "can't be read: %v", err)
+		v.problem(file, 0, "", "can't be read: %v", err)
 	}
 	return out
 }
@@ -129,58 +162,77 @@ func (v *validation) readSettings(path, file string) []setting {
 // settingName is the shape of a setting's name.
 var settingName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
-// once reports a setting given more than once in a file: the last one wins, which is rarely what was meant.
+// once notes a setting given more than once in a file: the last one counts, which is rarely what was meant.
 func (v *validation) once(file string, ss []setting) {
 	first := map[string]int{}
 	for _, s := range ss {
 		if n, seen := first[s.key]; seen {
-			v.add(file, s.line, s.key, "is set twice (also on line %d), and only this one counts: keep one", n)
+			v.note(file, s.line, s.key, "is set twice (also on line %d), and only this one counts: keep one", n)
 			continue
 		}
 		first[s.key] = s.line
 	}
 }
 
-// retired are settings an earlier version read. A config.env that still has one runs as before; the log says it can go.
+// retired are settings an earlier version read. A config.env that still has one runs as before; a note says it can go.
 var retired = []string{"HOLD_AT", "WORKSPACE_URL"}
 
 // channelKeys are the settings a channel file may set: everything else is the whole bot's, in config.env.
 var channelKeys = []string{"ORG", "REPOS_ALLOW", "REPOS_DENY", "THRESHOLD", "AUTO_POST", "CLAUDE_CONFIG_DIR",
 	"CLAUDE_OAUTH_TOKEN_ENV", "ANTHROPIC_API_KEY_ENV", "GITHUB_TOKEN_ENV", "GITHUB_APP", "NOTIFY"}
 
-// globalChecks are config.env's settings, each with its check (nil: the error, or nothing wrong).
-var globalChecks = func() map[string]func(string) error {
-	m := map[string]func(string) error{}
+// rule is how a setting is checked: hard says what keeps the bot from reading it as meant (a problem), soft what is
+// read and used but outside the Settings page's range (a note). Either may be nil.
+type rule struct{ hard, soft func(string) error }
+
+// numbers are the settings that are a whole number. Left empty, one is read as its default.
+var numbers = []string{"POLL_SECONDS", "THRESHOLD", "PARALLEL", "AGENT_TIMEOUT_MINUTES", "SAVE_AT", "MIN_AT", "MAX_AGE_DAYS"}
+
+// switches are the settings that are 1 or 0: anything else reads as 0, so "true" turns it off.
+var switches = []string{"AUTO_REVIEW", "AUTO_APPROVE", "SKIP_DRAFTS", "UPDATE_CHECK", "USE_CREDITS", "MAP", "MAP_CONTEXT"}
+
+// globalRules are config.env's settings: every key in Defaults (the page's, with the page's own Check as the soft
+// rule) and the ones only config.env and the environment set.
+var globalRules = func() map[string]rule {
+	page := func(name string) func(string) error { return func(v string) error { return Check(name, v) } }
+	m := map[string]rule{}
 	for name := range Defaults {
-		if Check(name, Defaults[name]) == nil { // a setting the Settings page edits, with the page's own check
-			m[name] = func(v string) error { return Check(name, v) }
-		}
+		m[name] = rule{soft: page(name)}
 	}
-	m["UPDATE_REPO"] = func(v string) error {
+	for _, name := range numbers {
+		m[name] = rule{hard: wholeNumber, soft: page(name)}
+	}
+	for _, name := range switches {
+		m[name] = rule{hard: page(name)}
+	}
+	m["ORG"] = rule{hard: page("ORG")}
+	m["ADDR"] = rule{hard: hostPort, soft: page("ADDR")}
+	m["MAP_DB"] = rule{hard: mapDB, soft: page("MAP_DB")}
+	m["UPDATE_REPO"] = rule{soft: func(v string) error { // not on the page: set in config.env for a fork's releases
 		if !repoName.MatchString(v) {
 			return errors.New("must be a GitHub repository as owner/name, e.g. badam1/personal-review-bot")
 		}
 		return nil
-	}
-	m["AUTO_SEVERITY"] = func(v string) error {
+	}}
+	m["AUTO_SEVERITY"] = rule{soft: func(v string) error {
 		if !slices.Contains(severities, strings.ToLower(strings.TrimSpace(v))) {
-			return errors.New("must be low, medium or high; AUTO_POST, which replaces it, lists the severities instead")
+			return errors.New("is not low, medium or high, so only high findings post on their own; AUTO_POST, which replaces it, lists the severities instead")
 		}
 		return nil
-	}
-	m["STATE_DIR"], m["CACHE_DIR"] = absoluteDir(false), absoluteDir(false)
-	m["DATA_REPO"] = absoluteDir(true)
-	m["CHANNELS"] = func(v string) error {
+	}}
+	m["STATE_DIR"], m["CACHE_DIR"] = rule{hard: absolute(false)}, rule{hard: absolute(false)}
+	m["DATA_REPO"] = rule{hard: absolute(true)}
+	m["CHANNELS"] = rule{hard: func(v string) error {
 		_, _, err := channelPatterns(v)
 		return err
-	}
-	m["GITHUB_APP_ID"] = func(v string) error {
+	}}
+	m["GITHUB_APP_ID"] = rule{hard: func(v string) error {
 		if v != "" && !appID.MatchString(v) {
 			return errors.New("must be the App's numeric App ID, or its client ID (Iv…), from the App's settings page")
 		}
 		return nil
-	}
-	m["GITHUB_APP_KEY_FILE"] = func(v string) error {
+	}}
+	m["GITHUB_APP_KEY_FILE"] = rule{hard: func(v string) error {
 		if v == "" {
 			return nil
 		}
@@ -191,17 +243,13 @@ var globalChecks = func() map[string]func(string) error {
 			return errors.New("must be an existing file: the App's private-key .pem, downloaded from its settings page")
 		}
 		return nil
-	}
-	m["WEBHOOK_ADDR"] = func(v string) error {
+	}}
+	m["WEBHOOK_ADDR"] = rule{hard: func(v string) error {
 		if v == "" {
 			return nil
 		}
-		_, port, err := net.SplitHostPort(v)
-		if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
-			return errors.New("must be host:port or :port, e.g. :8080")
-		}
-		return nil
-	}
+		return hostPort(v)
+	}}
 	return m
 }()
 
@@ -215,7 +263,43 @@ var (
 	looksSecret = regexp.MustCompile(`^(gh[pousr]_|github_pat_|sk-|eyJ)`)
 )
 
-func absoluteDir(emptyOK bool) func(string) error {
+func wholeNumber(v string) error {
+	if _, err := strconv.Atoi(v); err != nil {
+		return errors.New("must be a whole number")
+	}
+	return nil
+}
+
+// hostPort is an address the bot can listen on: host:port, or :port, with a port from 1 to 65535.
+func hostPort(v string) error {
+	_, port, err := net.SplitHostPort(v)
+	if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+		return errors.New("must be host:port, e.g. 127.0.0.1:12346")
+	}
+	return nil
+}
+
+// mapDB is MAP_DB as the bot can use it: empty (the default), or a full path that isn't inside a git repository, so
+// the map, which describes your infrastructure, never lands in a commit.
+func mapDB(v string) error {
+	if v == "" {
+		return nil
+	}
+	path := v
+	if rest, ok := strings.CutPrefix(v, "~/"); ok {
+		home, _ := os.UserHomeDir()
+		path = filepath.Join(home, rest)
+	}
+	switch {
+	case !filepath.IsAbs(path):
+		return errors.New("must be a full path (or ~/…): a relative one is read from wherever the bot was started")
+	case gitpath.InsideWorkTree(path):
+		return errors.New("must not be inside a git repository: the map describes your infrastructure, so it stays out of every repo")
+	}
+	return nil
+}
+
+func absolute(emptyOK bool) func(string) error {
 	return func(v string) error {
 		if v == "" && emptyOK {
 			return nil
@@ -226,6 +310,9 @@ func absoluteDir(emptyOK bool) func(string) error {
 		return nil
 	}
 }
+
+// bom is the byte-order mark some editors put at the start of a file.
+const bom = "\uFEFF"
 
 // global checks config.env (as it will be after set and unset), and the environment's overrides of it, and returns
 // the settings in effect: the environment's where it sets one, else the file's.
@@ -241,7 +328,7 @@ func (v *validation) global(dir string, set map[string]string, unset []string) m
 		effective[s.key] = s.value
 		v.globalSetting(file, s.line, s.key, s.key, s.value)
 	}
-	for _, name := range slices.Sorted(maps.Keys(globalChecks)) {
+	for _, name := range slices.Sorted(maps.Keys(globalRules)) {
 		if val, ok := os.LookupEnv(envPrefix + name); ok {
 			effective[name] = val
 			v.globalSetting("environment", 0, envPrefix+name, name, val)
@@ -251,19 +338,22 @@ func (v *validation) global(dir string, set map[string]string, unset []string) m
 	return effective
 }
 
-// afterSave is a file's settings as Save would leave them: a setting in set takes its value where it is, or goes at
-// the end (line 0: not yet on a line); one in unset goes.
+// afterSave is a file's settings as Save leaves them: a setting in set takes its value on its first line, its later
+// lines go, and one not in the file goes at the end (line 0: not yet on a line); one in unset goes from every line.
 func afterSave(ss []setting, set map[string]string, unset []string) []setting {
 	var out []setting
 	done := map[string]bool{}
 	for _, s := range ss {
-		if slices.Contains(unset, s.key) {
-			continue
-		}
-		if val, ok := set[s.key]; ok {
+		val, setting := set[s.key]
+		switch {
+		case slices.Contains(unset, s.key):
+		case setting && done[s.key]:
+		case setting:
 			s.value, done[s.key] = val, true
+			out = append(out, s)
+		default:
+			out = append(out, s)
 		}
-		out = append(out, s)
 	}
 	for _, k := range slices.Sorted(maps.Keys(set)) {
 		if !done[k] {
@@ -275,26 +365,30 @@ func afterSave(ss []setting, set map[string]string, unset []string) []setting {
 
 // globalSetting checks one of config.env's settings (or the environment's), written as key, read as name.
 func (v *validation) globalSetting(file string, line int, key, name, value string) {
-	check, known := globalChecks[name]
+	r, known := globalRules[name]
 	switch {
+	case known && value == "" && slices.Contains(numbers, name):
+		v.note(file, line, key, "is empty, so the default (%s) applies: give a number, or remove the line", Defaults[name])
 	case known:
-		if value == "" && slices.Contains(numbers, name) {
-			v.add(file, line, key, "is empty: give a number, or remove the line to use the default (%s)", Defaults[name])
-		} else if err := check(value); err != nil {
-			v.add(file, line, key, "%s", listHint(name, value, err))
+		if r.hard != nil {
+			if err := r.hard(value); err != nil {
+				v.problem(file, line, key, "%s", listHint(name, value, err))
+				return
+			}
+		}
+		if r.soft != nil {
+			if err := r.soft(value); err != nil {
+				v.note(file, line, key, "is used as it is, but the Settings page offers only this: %s", listHint(name, value, err))
+			}
 		}
 	case slices.Contains(retired, name):
-		v.notes = append(v.notes, fmt.Sprintf("%s line %d: %s is no longer used; the line can go", file, line, key))
+		v.note(file, line, key, "is no longer used; the line can go")
 	case slices.Contains(channelKeys, name):
-		v.add(file, line, key, "is a channel's setting, not the whole bot's: put it in a file under channels/")
+		v.problem(file, line, key, "is a channel's setting, not the whole bot's: put it in a file under channels/")
 	default:
-		v.add(file, line, key, "is not a setting%s", suggest(name, slices.Collect(maps.Keys(globalChecks))))
+		v.problem(file, line, key, "is not a setting%s", suggest(name, slices.Collect(maps.Keys(globalRules))))
 	}
 }
-
-// numbers are the settings that are a whole number. Left empty, one is read as its default, which is rarely what was
-// meant by writing it.
-var numbers = []string{"POLL_SECONDS", "THRESHOLD", "PARALLEL", "AGENT_TIMEOUT_MINUTES", "SAVE_AT", "MIN_AT", "MAX_AGE_DAYS"}
 
 // listHint adds to a list setting's error what separates its items, when the value looks split on something else.
 func listHint(name, value string, err error) string {
@@ -315,68 +409,102 @@ func (v *validation) together(file string, s map[string]string) {
 	save, err1 := strconv.Atoi(cmp.Or(s["SAVE_AT"], Defaults["SAVE_AT"]))
 	least, err2 := strconv.Atoi(cmp.Or(s["MIN_AT"], Defaults["MIN_AT"]))
 	if err1 == nil && err2 == nil && least <= save {
-		v.add(file, 0, "MIN_AT", "must be above SAVE_AT (%d): the cheapest models start after the cheaper ones", save)
+		v.note(file, 0, "MIN_AT", "is not above SAVE_AT (%d), so the cheapest models start together with the cheaper ones", save)
 	}
-	id, key := s["GITHUB_APP_ID"] != "", s["GITHUB_APP_KEY_FILE"] != ""
-	if id != key {
-		v.add(file, 0, "GITHUB_APP_ID", "and GITHUB_APP_KEY_FILE go together: set both to act as a GitHub App, or neither")
+	switch id, key := s["GITHUB_APP_ID"] != "", s["GITHUB_APP_KEY_FILE"] != ""; {
+	case id && !key:
+		v.problem(file, 0, "GITHUB_APP_ID", "needs GITHUB_APP_KEY_FILE, the App's private key: set both, or neither")
+	case key && !id:
+		v.note(file, 0, "GITHUB_APP_KEY_FILE", "is unused without GITHUB_APP_ID: set both to act as a GitHub App, or neither")
 	}
 }
 
-// channelName is what a channel file may be called: it is selected by name in CHANNELS, which splits at commas and
-// spaces and reads a leading ! as "not".
+// channelName is what a channel file may be called when CHANNELS selects by name: it splits at commas and spaces and
+// reads a leading ! as "not".
 var channelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// channels checks each channel file and then the channels together: they must route cleanly and CHANNELS must select
-// some of them, as the daemon will require when it starts.
+// channels checks each channel file's settings, then the channels together: they must route cleanly, CHANNELS must
+// select some of them, as the daemon will require when it starts, and the channels selected must have the logins and
+// the App they name. A channel this instance doesn't run is checked only for what can be read anywhere (its file's
+// settings), not for what is in this computer's environment and files: another computer runs it.
 func (v *validation) channels(dir string, global map[string]string) {
 	entries, err := os.ReadDir(filepath.Join(dir, channelsSubdir))
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		v.add(channelsSubdir, 0, "", "can't be read: %v", err)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		v.problem(channelsSubdir, 0, "", "can't be read: %v", err)
 		return
 	}
 	before := len(v.problems)
 	names := map[string]string{} // lower-cased → as named
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".env")
-		if e.IsDir() || !ok || name == "" {
+		if e.IsDir() || !ok || channelFileSkipped(e.Name()) {
 			continue
 		}
 		file := channelsSubdir + "/" + e.Name()
-		if !channelName.MatchString(name) {
-			v.add(file, 0, "", "is not a usable channel name: name the file with letters, digits, dots, dashes and underscores only, e.g. team-a.env")
+		if global["CHANNELS"] != "" && !channelName.MatchString(name) {
+			v.problem(file, 0, "", "is not a channel name CHANNELS can select: name the file with letters, digits, dots, dashes and underscores only, e.g. team-a.env")
 		}
 		if other, dup := names[strings.ToLower(name)]; dup {
-			v.add(file, 0, "", "names the same channel as %s.env, apart from case: rename or merge one", other)
+			v.problem(file, 0, "", "names the same channel as %s.env, apart from case: rename or merge one", other)
 		}
 		names[strings.ToLower(name)] = name
-		v.channel(filepath.Join(dir, channelsSubdir, e.Name()), file, global)
+		v.channel(filepath.Join(dir, channelsSubdir, e.Name()), file)
 	}
 	if len(v.problems) > before {
 		return // the channels can't be put together until each is right
 	}
 	c := LoadFrom(dir)
-	if org, ok := global["ORG"]; ok {
-		c.Orgs = SplitOrgs(org) // as it will be once saved: a channel without an ORG of its own takes this one
-	}
+	c.Orgs = SplitOrgs(global["ORG"]) // as it will be once saved: a channel without an ORG of its own takes this one
 	chs, err := LoadChannels(dir, c)
-	if err == nil {
-		if chs, err = SelectChannels(chs, global["CHANNELS"]); err != nil {
-			v.add("config.env", 0, "CHANNELS", "%v", err)
-			return
-		}
-		_, err = NewRouter(chs)
-	}
 	if err != nil {
-		v.add(channelsSubdir, 0, "", "%v", err)
+		v.problem(channelsSubdir, 0, "", "%v", err)
+		return
+	}
+	if chs, err = SelectChannels(chs, global["CHANNELS"]); err != nil {
+		v.problem("config.env", 0, "CHANNELS", "%v", strings.TrimPrefix(err.Error(), "CHANNELS: "))
+		return
+	}
+	if _, err := NewRouter(chs); err != nil {
+		v.problem(channelsSubdir, 0, "", "%v", err)
+		return
+	}
+	for _, ch := range chs {
+		v.selected(ch, global)
 	}
 }
 
-// channel checks one channel file.
-func (v *validation) channel(path, file string, global map[string]string) {
+// channelFileSkipped reports whether a file under channels/ isn't a channel: a hidden one (a bare .env, an editor's
+// or the Mac's ._ or .# file beside a channel).
+func channelFileSkipped(name string) bool { return strings.HasPrefix(name, ".") }
+
+// selected checks a channel this instance runs for what it needs here: its Claude login's directory, the environment
+// variables holding its tokens, and the App it acts as.
+func (v *validation) selected(ch Channel, global map[string]string) {
+	if ch.Name == "default" && len(ch.Repos.Whitelist) == 0 && ch.Claude == (ClaudeAuth{}) && ch.GitHub == (GitHubAuth{}) {
+		return // the default channel, from config.env: nothing of its own to look for
+	}
+	file := channelsSubdir + "/" + ch.Name + ".env"
+	if dir := ch.Claude.ConfigDir; dir != "" {
+		if err := claudeDir(dir); err != nil {
+			v.problem(file, 0, "CLAUDE_CONFIG_DIR", "%v", err)
+		}
+	}
+	for key, name := range map[string]string{"CLAUDE_OAUTH_TOKEN_ENV": ch.Claude.OAuthTokenEnv,
+		"ANTHROPIC_API_KEY_ENV": ch.Claude.APIKeyEnv, "GITHUB_TOKEN_ENV": ch.GitHub.TokenEnv} {
+		if name == "" {
+			continue
+		}
+		if _, ok := os.LookupEnv(name); !ok {
+			v.problem(file, 0, key, "names %s, which isn't set in the environment the bot runs with", name)
+		}
+	}
+	if ch.GitHub.App != "" && global["GITHUB_APP_ID"] == "" {
+		v.problem(file, 0, "GITHUB_APP", "needs the App itself in config.env: set GITHUB_APP_ID and GITHUB_APP_KEY_FILE there")
+	}
+}
+
+// channel checks one channel file's settings, as written: what can be read anywhere.
+func (v *validation) channel(path, file string) {
 	ss := v.readSettings(path, file)
 	v.once(file, ss)
 	got := map[string]string{}
@@ -384,14 +512,17 @@ func (v *validation) channel(path, file string, global map[string]string) {
 		got[s.key] = s.value
 		switch {
 		case slices.Contains(channelKeys, s.key):
-			if err := channelCheck(s.key, s.value); err != nil {
-				v.add(file, s.line, s.key, "%s", listHint(s.key, s.value, err))
+			hard, soft := channelCheck(s.key, s.value)
+			if hard != nil {
+				v.problem(file, s.line, s.key, "%s", listHint(s.key, s.value, hard))
+			} else if soft != nil {
+				v.note(file, s.line, s.key, "is used as it is, but the Settings page offers only this: %s", listHint(s.key, s.value, soft))
 			}
-		case globalChecks[s.key] != nil:
-			v.add(file, s.line, s.key, "is the whole bot's setting: set it in config.env; a channel file sets only %s",
+		case globalRules[s.key].hard != nil || globalRules[s.key].soft != nil:
+			v.problem(file, s.line, s.key, "is the whole bot's setting: set it in config.env; a channel file sets only %s",
 				strings.Join(channelKeys, ", "))
 		default:
-			v.add(file, s.line, s.key, "is not a channel setting%s", suggest(s.key, channelKeys))
+			v.problem(file, s.line, s.key, "is not a channel setting%s", suggest(s.key, channelKeys))
 		}
 	}
 	claude := 0
@@ -401,68 +532,70 @@ func (v *validation) channel(path, file string, global map[string]string) {
 		}
 	}
 	if claude > 1 {
-		v.add(file, 0, "", "sets more than one Claude login: keep one of CLAUDE_CONFIG_DIR, CLAUDE_OAUTH_TOKEN_ENV and ANTHROPIC_API_KEY_ENV")
+		v.problem(file, 0, "", "sets more than one Claude login: keep one of CLAUDE_CONFIG_DIR, CLAUDE_OAUTH_TOKEN_ENV and ANTHROPIC_API_KEY_ENV")
 	}
 	if got["GITHUB_TOKEN_ENV"] != "" && got["GITHUB_APP"] != "" {
-		v.add(file, 0, "", "sets both GITHUB_TOKEN_ENV and GITHUB_APP: a channel acts as one GitHub identity, keep one")
-	}
-	if got["GITHUB_APP"] != "" && global["GITHUB_APP_ID"] == "" {
-		v.add(file, 0, "GITHUB_APP", "needs the App itself in config.env: set GITHUB_APP_ID and GITHUB_APP_KEY_FILE there")
+		v.problem(file, 0, "", "sets both GITHUB_TOKEN_ENV and GITHUB_APP: a channel acts as one GitHub identity, keep one")
 	}
 }
 
-// channelCheck says what is wrong with a channel setting's value (nil: nothing).
-func channelCheck(key, value string) error {
-	if strings.ContainsAny(value, "\r\n") {
-		return errors.New("must be on one line")
-	}
+// channelCheck says what is wrong with a channel setting's value, as written: hard what the bot can't use as meant,
+// soft what it uses but the Settings page wouldn't offer.
+func channelCheck(key, value string) (hard, soft error) {
 	switch key {
-	case "ORG", "THRESHOLD", "AUTO_POST":
-		if key == "THRESHOLD" && value == "" {
-			return errors.New("is empty: give a number from 1 to 100, or remove the line to use config.env's")
+	case "ORG":
+		return Check(key, value), nil
+	case "THRESHOLD":
+		if value == "" {
+			return nil, errors.New("is empty, so config.env's applies: give a number from 1 to 100, or remove the line")
 		}
-		return Check(key, value)
+		if err := wholeNumber(value); err != nil {
+			return err, nil
+		}
+		return nil, Check(key, value)
+	case "AUTO_POST":
+		return nil, Check(key, value)
 	case "REPOS_ALLOW", "REPOS_DENY":
 		// The patterns are split at commas, so a repeat count like {1,3} is cut in two, and each half still reads as a
 		// pattern (RE2 takes a lone "{" literally): it would quietly match something else.
 		if splitCount.MatchString(value) {
-			return errors.New("the patterns are split at commas, so a pattern can't hold one: write x{1,3} as (x|xx|xxx), or list the patterns separately")
+			return errors.New("the patterns are split at commas, so a pattern can't hold one: write x{1,3} as (x|xx|xxx), or list the patterns separately"), nil
 		}
 		for _, p := range list(value) {
 			if _, err := regexp.Compile("(?i)^(?:" + p + ")"); err != nil {
-				return fmt.Errorf("pattern %q is not a regular expression: %v", p, err)
+				return fmt.Errorf("pattern %q is not a regular expression: %v", p, err), nil
 			}
 		}
 	case "CLAUDE_CONFIG_DIR":
-		if value != "" {
-			return claudeDir(value)
+		if value != "" && !filepath.IsAbs(value) {
+			return fmt.Errorf("%q must be an absolute path", value), nil
 		}
 	case "CLAUDE_OAUTH_TOKEN_ENV", "ANTHROPIC_API_KEY_ENV", "GITHUB_TOKEN_ENV":
 		switch {
 		case value == "":
 		case looksSecret.MatchString(value):
-			return errors.New("holds what looks like the secret itself: name the environment variable that holds it instead, and treat the secret as leaked")
+			return errors.New("holds what looks like the secret itself: name the environment variable that holds it instead, and treat the secret as leaked"), nil
 		case !envName.MatchString(value):
-			return errors.New("must be the name of an environment variable: letters, digits and underscores")
+			return errors.New("must be the name of an environment variable: letters, digits and underscores"), nil
 		}
 	case "GITHUB_APP":
 		if value != "" {
 			if n, err := strconv.ParseInt(value, 10, 64); err != nil || n <= 0 {
-				return errors.New("must be the App's installation id, a number: the last part of the installation's settings URL")
+				return errors.New("must be the App's installation id, a number: the last part of the installation's settings URL"), nil
 			}
 		}
 	case "NOTIFY":
-		if len(value) > 200 {
-			return errors.New("must be at most 200 characters")
+		if len([]rune(value)) > 200 {
+			return nil, errors.New("is longer than 200 characters")
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // suggest offers the known name closest to a misspelt one, when one is close.
 func suggest(name string, known []string) string {
 	best, bestD := "", 3
-	for _, k := range known {
+	for _, k := range slices.Sorted(slices.Values(known)) {
 		if d := distance(name, k); d < bestD {
 			best, bestD = k, d
 		}

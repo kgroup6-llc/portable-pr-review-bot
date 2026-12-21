@@ -8,8 +8,8 @@ import (
 	"unicode"
 )
 
-// SelectChannels returns the channels an instance should run, given a selection spec (the --channels flag, or the
-// CHANNELS environment variable). An empty spec selects all of them.
+// SelectChannels returns the channels an instance should run, given a selection spec: CHANNELS, in config.env or the
+// environment. An empty spec selects all of them.
 //
 // Otherwise the spec is a comma- or space-separated list of name patterns — regular expressions, full-matched against
 // channel names — and a pattern prefixed with "!" excludes. A channel is selected when it matches at least one include
@@ -30,12 +30,12 @@ func SelectChannels(chs []Channel, spec string) ([]Channel, error) {
 	}
 	for _, p := range includes {
 		if !matches(p.re) {
-			return nil, fmt.Errorf("--channels: %q matches no channel", p.src)
+			return nil, fmt.Errorf("CHANNELS: %q matches no channel", p.src)
 		}
 	}
 	for _, p := range excludes {
 		if !matches(p.re) {
-			return nil, fmt.Errorf("--channels: !%s excludes no channel; is the name right?", p.src)
+			return nil, fmt.Errorf("CHANNELS: !%s excludes no channel; is the name right?", p.src)
 		}
 	}
 	var out []Channel
@@ -49,7 +49,7 @@ func SelectChannels(chs []Channel, spec string) ([]Channel, error) {
 		out = append(out, ch)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("--channels %q selects no channel", spec)
+		return nil, fmt.Errorf("CHANNELS: %q selects no channel", spec)
 	}
 	return out, nil
 }
@@ -66,7 +66,7 @@ func channelPatterns(spec string) (includes, excludes []pattern, err error) {
 		src, exclude := strings.CutPrefix(tok, "!")
 		re, err := regexp.Compile("^(?:" + src + ")$")
 		if err != nil {
-			return nil, nil, fmt.Errorf("--channels pattern %q: %w", tok, err)
+			return nil, nil, fmt.Errorf("CHANNELS: pattern %q: %w", tok, err)
 		}
 		if exclude {
 			excludes = append(excludes, pattern{src, re})

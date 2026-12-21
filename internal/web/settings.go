@@ -37,18 +37,21 @@ type settingsPage struct {
 	Reviewers     []reviewerRow
 	Adding        reviewerRow // the drawer that adds a reviewer
 	Prompts       []promptRow
-	Context       string // context.md
-	KitErr        string // the reviewers or prompts couldn't be read: the files to fix are named here
-	Open          string // a drawer to show open: one whose save failed
-	OpenErr       string // why it failed
-	Usage         int    // % of the fuller of the plan's limits now (-1: not known yet)
-	Mark          int    // where the bar marks it
-	Credits       string // usage credits as the last reading saw them: on (with room), off (off or used up), "" (not known)
-	Covered       bool   // usage credits are on and USE_CREDITS uses them: reviews keep the usual models
-	Zones         zones  // the bar of which models reviews use as the plan fills
-	LabelsAuto    string // the labels column's heading when LABELS_TITLE is empty
-	Moved         string // where a saved ADDR moves the page once the bot restarts ("": it is where it is)
-	Restart       string // the command that restarts the bot on this computer ("" = unknown)
+	Context       string   // context.md
+	KitErr        string   // the reviewers or prompts couldn't be read: the files to fix are named here
+	Open          string   // a drawer to show open: one whose save failed
+	OpenErr       string   // why it failed
+	Usage         int      // % of the fuller of the plan's limits now (-1: not known yet)
+	Mark          int      // where the bar marks it
+	Credits       string   // usage credits as the last reading saw them: on (with room), off (off or used up), "" (not known)
+	Covered       bool     // usage credits are on and USE_CREDITS uses them: reviews keep the usual models
+	Zones         zones    // the bar of which models reviews use as the plan fills
+	LabelsAuto    string   // the labels column's heading when LABELS_TITLE is empty
+	Moved         string   // where a saved ADDR moves the page once the bot restarts ("": it is where it is)
+	Safe          bool     // the daemon is in safe mode: it reviews nothing until Problems are fixed
+	Problems      []string // what keeps the configuration on disk from running (see config.ValidateDir)
+	Notes         []string // what runs as it is but is worth tidying
+	Restart       string   // the command that restarts the bot on this computer ("" = unknown)
 	Files         []fileRow
 	Map           mapSettings // Settings › Map: the map database and what it holds
 }
@@ -190,6 +193,8 @@ func (s *server) settingsPage(ctx context.Context, saved config.Config, values m
 		p.Restart = ""
 	}
 	p.Account = s.account(ctx, config.SplitOrgs(values["ORG"])...)
+	p.Safe = s.safe != nil
+	p.Problems, p.Notes = configState(saved.ConfigDir)
 
 	dir := saved.ConfigDir
 	p.Adding = reviewerRow{ReviewerEdit: agents.ReviewerEdit{Enabled: true}, New: true, Tag: "Yours", Models: modelChoices("")}
@@ -436,9 +441,11 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	// What is about to be written is checked with the rest of config.env and the channel files, as the bot checks
 	// them when it starts: the page doesn't save a configuration the next start would refuse.
 	if len(set)+len(unset) > 0 {
-		if _, err := config.ValidateWith(dir, set, unset); err != nil {
+		_, before := config.ValidateDir(dir)
+		_, after := config.ValidateWith(dir, set, unset)
+		if added := config.NewProblems(before, after); len(added) > 0 {
 			p := s.settingsPage(r.Context(), saved, form)
-			p.Err = "The bot wouldn't start on the configuration this makes: " + configProblems(err)
+			p.Err = "The bot wouldn't run on the configuration this makes: " + configProblems(added)
 			if contextSent {
 				p.Context = newContext
 			}
@@ -468,6 +475,12 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	s.d.Log("settings saved from the page: %s", strings.Join(changed, ", "))
 
 	msg := "Saved " + strings.Join(changed, ", ") + ". It applies from the next review."
+	if s.safe != nil {
+		msg = "Saved " + strings.Join(changed, ", ") + "."
+		if s.safe.recheck() {
+			msg += " The configuration checks out: the bot is starting, and this page with it, in a few seconds."
+		}
+	}
 	if form["ADDR"] != cur["ADDR"] {
 		msg += " The page moves to " + strings.Replace("http://"+form["ADDR"], "127.0.0.1", "localhost", 1) +
 			" once the bot restarts."
@@ -490,18 +503,23 @@ func (s *server) apply() {
 		return
 	}
 	if _, err := config.ValidateDir(running.ConfigDir); err != nil {
-		s.d.Log("settings on disk not applied, still running the previous ones: %v", err)
+		s.d.Log("settings on disk not applied, still running the previous ones: %d problem(s) in the configuration, listed in Settings", countProblems(err))
 		return
 	}
 	s.d.Live.Set(next)
 }
 
-// configProblems puts the configuration's problems on one line, for the page's message.
-func configProblems(err error) string {
+// countProblems is how many problems err lists.
+func countProblems(err error) int {
 	var ps config.Problems
-	if !errors.As(err, &ps) {
-		return err.Error()
+	if errors.As(err, &ps) {
+		return len(ps)
 	}
+	return 1
+}
+
+// configProblems puts the configuration's problems on one line, for the page's message.
+func configProblems(ps config.Problems) string {
 	parts := make([]string, len(ps))
 	for i, p := range ps {
 		parts[i] = p.String()

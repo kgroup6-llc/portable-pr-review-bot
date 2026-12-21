@@ -174,8 +174,8 @@ func LoadChannels(dir string, c Config) ([]Channel, error) {
 			continue
 		}
 		name := strings.TrimSuffix(e.Name(), ".env")
-		if name == "" {
-			continue // a bare .env is some tool's dotenv file, not a channel without a name
+		if channelFileSkipped(e.Name()) {
+			continue // hidden: a bare .env is some tool's dotenv file; ._x.env and .#x.env are the Mac's and editors'
 		}
 		chs = append(chs, channelFrom(name, readEnvFile(filepath.Join(dir, channelsSubdir, e.Name())), c))
 	}

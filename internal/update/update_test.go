@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,7 +156,7 @@ func TestInstall(t *testing.T) {
 	err := Install(context.Background(), src, "o/r", rel, exe, func(_ context.Context, archive, repo string) error {
 		verified = filepath.Base(archive) + " from " + repo
 		return nil
-	}, func(s string) { steps = append(steps, s) })
+	}, nil, func(s string) { steps = append(steps, s) })
 	if err != nil || content(exe) != "NEW" || verified != name+" from o/r" {
 		t.Fatalf("install: err %v, binary %q, verified %q", err, content(exe), verified)
 	}
@@ -188,10 +189,51 @@ func TestInstall(t *testing.T) {
 	}
 	for what, f := range failures {
 		exe := setup()
-		err := Install(context.Background(), f.src, "o/r", rel, exe, f.verify, nil)
+		err := Install(context.Background(), f.src, "o/r", rel, exe, f.verify, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), f.want) || content(exe) != "OLD" {
 			t.Errorf("%s: err %v, binary %q; want an error about %q and the old binary", what, err, content(exe), f.want)
 		}
+	}
+
+	// The new binary checks the configuration before it replaces the running one: refused, the old one stays.
+	exe = setup()
+	var checked string
+	steps = nil
+	err = Install(context.Background(), src, "o/r", rel, exe, attested, func(_ context.Context, bin string) error {
+		b, _ := os.ReadFile(bin)
+		checked = string(b)
+		return errors.New("the configuration has 1 problem")
+	}, func(s string) { steps = append(steps, s) })
+	if err == nil || !strings.Contains(err.Error(), "1 problem") || content(exe) != "OLD" || checked != "NEW" {
+		t.Errorf("a refused pre-flight: err %v, binary %q, checked %q; want the old binary kept", err, content(exe), checked)
+	}
+	if left, _ := filepath.Glob(exe + ".new"); len(left) > 0 {
+		t.Error("a refused update left its .new file behind")
+	}
+	if !slices.Contains(steps, "checking the configuration with v0.1.0-beta.3") {
+		t.Errorf("steps %q: want the check named", steps)
+	}
+}
+
+// ConfigCheck runs the new binary's `config check` on the configuration directory it is given, and its refusal, with
+// what it said, keeps the update from being installed.
+func TestConfigCheckPreflight(t *testing.T) {
+	dir := t.TempDir()
+	script := func(body string) string {
+		p := filepath.Join(t.TempDir(), "personal-review-bot")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ok := script(`[ "$1 $2" = "config check" ] && [ "$PERSONAL_REVIEW_BOT_CONFIG_DIR" = "` + dir + `" ] || exit 9`)
+	if err := ConfigCheck(dir)(context.Background(), ok); err != nil {
+		t.Errorf("a passing check: %v", err)
+	}
+	bad := script(`echo "config.env line 3: PARALEL: is not a setting"; exit 1`)
+	err := ConfigCheck(dir)(context.Background(), bad)
+	if err == nil || !strings.Contains(err.Error(), "not installed") || !strings.Contains(err.Error(), "PARALEL: is not a setting") {
+		t.Errorf("a failing check: %v", err)
 	}
 }
 

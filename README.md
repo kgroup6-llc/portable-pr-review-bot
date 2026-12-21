@@ -110,11 +110,20 @@ lines. The page rewrites only the lines you change and keeps your comments. A `P
 variable wins over the file, and the page shows that setting locked. After editing the file by hand, run
 `personal-review-bot config check`, then `./install.sh` to restart.
 
-The bot checks the whole configuration when it starts, and the page checks it before it saves: a setting it doesn't
-know (with the closest one it does), a line that isn't `NAME=value`, a setting given twice, a number out of range, a
-switch that isn't `1` or `0`, an org or pattern it can't use, a list split on `;` or `|`, two channels that clash. Each
-problem names the file, the line, the setting and what to write instead, and the bot won't start (or the page save)
-until it's fixed. A setting an older version used is only noted in the log.
+The bot checks the whole configuration when it starts, and the page checks it before it saves. Each finding names
+the file, the line, the setting and what to write instead:
+
+- **Problems** are what the bot can't read, or would quietly take to mean something else: a setting it doesn't know
+  (with the closest one it does), a line that isn't `NAME=value`, a number that isn't one, a switch that isn't `1` or
+  `0`, an org or a pattern it can't use, a relative path, two channels that clash, a channel's missing login or App.
+  The daemon then starts in **safe mode**: it serves only Settings, with the problems listed at the top, and polls,
+  reviews and updates nothing until they're fixed there or by hand; then it starts as usual on its own. The other
+  commands refuse to run and list them.
+- **Notes** are values it reads and uses but the page wouldn't offer (a number out of the page's range, an address
+  other than `127.0.0.1`), a setting given twice, or one no longer used. The bot runs; the log and Settings show them.
+
+An update checks your configuration with the new version before it installs it, and keeps the running one if the new
+version wouldn't accept it.
 
 | Name | Default and meaning |
 |---|---|
@@ -162,8 +171,11 @@ taken for some other tool's file and skipped. A channel file sets only these, an
 | `GITHUB_TOKEN_ENV`, `GITHUB_APP` | at most one: the name of the environment variable that holds a GitHub token, or a GitHub App installation id (the App itself is `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE` in `config.env`) |
 | `NOTIFY` | where its reviews are announced |
 
-`CHANNELS` in `config.env` (or `--channels`) picks which of them this instance runs, by name patterns, `!` to leave
-one out; a pattern that matches no channel stops the start rather than run the wrong set.
+`CHANNELS` in `config.env` (or the `PERSONAL_REVIEW_BOT_CHANNELS` environment variable) picks which of them this
+instance runs, by name patterns, `!` to leave one out; a pattern that matches no channel stops the start rather than
+run the wrong set. A channel this instance doesn't run is checked only for what its file says, not for its login's
+directory, token variables or App, which are on the computer that runs it. Hidden files there (`.env`, `._x.env`,
+`.#x.env`) are skipped.
 
 ## The Map
 

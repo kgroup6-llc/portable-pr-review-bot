@@ -72,6 +72,7 @@ func testUpdater(t *testing.T, current string) (*updater, *store.Store, string) 
 	d := pipeline.Deps{Cfg: config.Config{UpdateRepo: "o/r"}, Store: st, Log: t.Logf}
 	u := newUpdater(d, newReleases(t), exe)
 	u.verify = func(context.Context, string, string) error { return nil }
+	u.preflight = nil // the test release's binary is no program to run
 	u.current = func() string { return current }
 	return u, st, exe
 }

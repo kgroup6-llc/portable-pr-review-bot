@@ -22,19 +22,21 @@ const checkEvery = time.Hour
 // updater looks for new releases, installs one when you ask (from the page, the TUI or the CLI), and then has the
 // daemon stop taking reviews and restart once the ones it is running have finished.
 type updater struct {
-	d       pipeline.Deps
-	src     update.Source
-	verify  update.Verifier
-	exe     string        // the running binary, which an update replaces
-	current func() string // the running version
-	busy    atomic.Bool   // an update is installing or waiting to restart
-	target  atomic.Value  // the version being installed (string)
-	drain   chan struct{} // closed once the new binary is in place
-	running atomic.Int64  // reviews this process has claimed and not finished
+	d         pipeline.Deps
+	src       update.Source
+	verify    update.Verifier
+	preflight update.Preflight // checks the new binary before it replaces this one (nil: none)
+	exe       string           // the running binary, which an update replaces
+	current   func() string    // the running version
+	busy      atomic.Bool      // an update is installing or waiting to restart
+	target    atomic.Value     // the version being installed (string)
+	drain     chan struct{}    // closed once the new binary is in place
+	running   atomic.Int64     // reviews this process has claimed and not finished
 }
 
 func newUpdater(d pipeline.Deps, src update.Source, exe string) *updater {
-	return &updater{d: d, src: src, verify: update.Attested, exe: exe, current: version.String, drain: make(chan struct{})}
+	return &updater{d: d, src: src, verify: update.Attested, preflight: update.ConfigCheck(d.Cfg.ConfigDir), exe: exe,
+		current: version.String, drain: make(chan struct{})}
 }
 
 // check looks for a newer release and records what it found for the page and the TUI.
@@ -103,7 +105,7 @@ func (u *updater) Start() (string, error) {
 	update.SetState(u.d.Store, "starting the update to "+rel.Version)
 	go func() {
 		step := func(s string) { update.SetState(u.d.Store, s) }
-		if err := update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step); err != nil {
+		if err := update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, u.preflight, step); err != nil {
 			update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))
 			u.d.Log("update to %s failed: %v", rel.Version, err)
 			u.busy.Store(false)

@@ -79,18 +79,18 @@ func main() {
 	case "status":
 		err = tui.PrintStatus(cfg, os.Stdout)
 	case "daemon":
-		err = withORG(cfg, func() error { return runDaemon(ctx, cfg) })
+		err = runDaemon(ctx, cfg) // a configuration with problems runs the page in safe mode, to fix it there
 	case "webhook":
-		// event-driven: routes by channel, not ORG, so it skips withORG; the configuration is still checked
+		// event-driven: it routes by channel, not ORG; the configuration is checked all the same
 		err = withValidConfig(cfg, func() error { return daemon.ServeWebhook(ctx, cfg) })
 	case "update":
 		err = updateCmd(ctx, cfg, args)
 	case "review":
-		err = withORG(cfg, func() error { return review(ctx, cfg, args) })
+		err = withValidConfig(cfg, func() error { return review(ctx, cfg, args) })
 	case "queue":
-		err = withORG(cfg, func() error { return queue(cfg, args) })
+		err = withValidConfig(cfg, func() error { return queue(cfg, args) })
 	case "page":
-		err = withORG(cfg, func() error { return page(ctx, cfg) })
+		err = withValidConfig(cfg, func() error { return page(ctx, cfg) })
 	case "agents":
 		err = agentsCmd(cfg, args, os.Stdout)
 	case "map":
@@ -111,20 +111,10 @@ func main() {
 	}
 }
 
-// withORG runs a command that searches GitHub only when ORG can be used. ORG decides whose PRs are reviewed, so a
-// value that is not an organisation name has to stop these; it must not stop the rest. `version` and `help` are how
-// you find the setting, `update` is how you'd ship a fix for it, and a daemon that exits before it reads its command
-// is a restart loop under launchd's KeepAlive, which retries it forever.
-func withORG(cfg config.Config, run func() error) error {
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	return withValidConfig(cfg, run)
-}
-
-// withValidConfig runs a command that acts on the configuration only once all of it checks out (see
-// config.ValidateDir): an unknown setting, a value out of range or two clashing channels stop it with every problem
-// named, rather than the bot running on a default nobody chose. Notes (a setting no longer used) only go to the log.
+// withValidConfig runs a command only once the configuration has no problem (see config.ValidateDir), and lists every
+// problem at once when it has: an unknown setting, an org that isn't one, two clashing channels. Notes (a value outside
+// the Settings page's range, a setting no longer used) only go to the log. The daemon doesn't go through here: on a
+// configuration with problems it serves the page in safe mode, to fix them there.
 func withValidConfig(cfg config.Config, run func() error) error {
 	notes, err := config.ValidateDir(cfg.ConfigDir)
 	for _, n := range notes {
@@ -402,7 +392,7 @@ func updateCmd(ctx context.Context, cfg config.Config, args []string) error {
 	}
 	fmt.Printf("no daemon running: installing %s in %s\n", rel.Version, exe)
 	step := func(s string) { fmt.Println("  " + s) }
-	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, step); err != nil {
+	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, update.ConfigCheck(cfg.ConfigDir), step); err != nil {
 		return err
 	}
 	fmt.Printf("✓ updated to %s (%s)\n", rel.Version, rel.URL)

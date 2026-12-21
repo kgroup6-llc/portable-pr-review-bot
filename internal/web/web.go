@@ -174,6 +174,7 @@ func initial(login string) string {
 }
 
 type server struct {
+	safe     *safeMode // the configuration has problems: only Settings is served, to fix them (nil: normal)
 	d        pipeline.Deps
 	token    string
 	hosts    []string
@@ -223,7 +224,12 @@ func Serve(ctx context.Context, d pipeline.Deps, updates Updater) error {
 	labelsColumn = func() string { return s.cfg().LabelsColumn() }
 	s.fill = newFileFill(d.GH.Files, d.Store.SetFiles)
 	go s.fill.run(ctx)
-	srv := &http.Server{Addr: d.Cfg.WebAddr, Handler: s.guard(s.routes()),
+	return listen(ctx, d.Cfg.WebAddr, s.guard(s.routes()))
+}
+
+// listen serves handler on addr until ctx ends.
+func listen(ctx context.Context, addr string, handler http.Handler) error {
+	srv := &http.Server{Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
 		<-ctx.Done()

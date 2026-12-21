@@ -122,17 +122,17 @@ func Check(name, value string) error {
 	case "THRESHOLD":
 		return number(1, 100)
 	case "AUTO_POST":
-		for _, w := range words(value) {
+		for _, w := range words(strings.ToLower(value)) {
 			if !slices.Contains(severities, w) {
 				return fmt.Errorf("%q is not a severity (low, medium or high)", w)
 			}
 		}
 	case "APPROVE_TEXT":
-		if len(value) > 200 {
+		if utf8.RuneCountInString(value) > 200 {
 			return errors.New("must be at most 200 characters")
 		}
 	case "WATERMARK":
-		if strings.TrimSpace(value) == "" || len(value) > 80 || strings.ContainsAny(value, "<>") {
+		if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > 80 || strings.ContainsAny(value, "<>") {
 			return errors.New("must be 1 to 80 characters, without < or >")
 		}
 	case "ADDR":
