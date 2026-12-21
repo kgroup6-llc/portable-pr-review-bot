@@ -30,6 +30,10 @@ import (
 	"github.com/badam1/personal-review-bot/internal/version"
 )
 
+// assets are the page's own files, served at /<name>; fonts are under /fonts/.
+var assets = []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "hud.js", "space.js",
+	"map.js", "fresh.js", "icon.svg", "favicon.png"}
+
 //go:embed templates.html select-all.js filter.js running.js update.js bar.js settings.js hud.js space.js map.js fresh.js icon.svg favicon.png fonts/Inter.woff2
 var files embed.FS
 
@@ -175,6 +179,7 @@ func initial(login string) string {
 
 type server struct {
 	safe     *safeMode // the configuration has problems: only Settings is served, to fix them (nil: normal)
+	service  bool      // the daemon's page, with the environment the bot runs with (false: the page alone, from a shell)
 	d        pipeline.Deps
 	token    string
 	hosts    []string
@@ -213,7 +218,7 @@ func Serve(ctx context.Context, d pipeline.Deps, updates Updater) error {
 	if d.Live == nil {
 		d.Live = config.NewLive(d.Cfg)
 	}
-	s := &server{d: d, token: token, accounts: &accountCache{}, hosts: d.Cfg.AllowedHosts(), listen: d.Cfg.WebAddr,
+	s := &server{service: updates != nil, d: d, token: token, accounts: &accountCache{}, hosts: d.Cfg.AllowedHosts(), listen: d.Cfg.WebAddr,
 		fetch: d.GH.GetPR, updates: updates, version: version.String(), threads: d.GH.ReviewThreads, login: d.GH.Login,
 		send: func(rev *store.Review, event string, fs []store.Finding, rms []pipeline.Reminder) (string, error) {
 			return pipeline.Post(d.Current(), rev, event, fs, rms)
@@ -228,19 +233,27 @@ func Serve(ctx context.Context, d pipeline.Deps, updates Updater) error {
 	return listen(ctx, d.Cfg.WebAddr, s.guard(s.routes()))
 }
 
-// listen serves handler on addr until ctx ends.
+// shutdownWait is how long the page gives the answers under way to finish when it stops.
+const shutdownWait = 5 * time.Second
+
+// listen serves handler on addr until ctx ends. It returns once the answers under way have been sent (or shutdownWait
+// is up): the answer to the save that ends safe mode reaches the browser before the daemon starts again.
 func listen(ctx context.Context, addr string, handler http.Handler) error {
 	srv := &http.Server{Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err := srv.ListenAndServe()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-stopped
 	return nil
 }
 
@@ -273,7 +286,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /active.json", s.active)
 	mux.HandleFunc("GET /waiting.json", s.waiting)
 	mux.HandleFunc("GET /update.json", s.updateStatus)
-	for _, name := range []string{"select-all.js", "filter.js", "running.js", "update.js", "bar.js", "settings.js", "hud.js", "space.js", "map.js", "fresh.js", "icon.svg", "favicon.png"} {
+	for _, name := range assets {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) })
 	}
 	// Self-hosted woff2 fonts (font-src 'self'); served with the right type since nosniff is on, and cached hard.
@@ -294,6 +307,12 @@ func (s *server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(s.hosts, r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if s.safe != nil && !safeAllowed(r) {
+			// Before the token is read: `personal-review-bot update`, which can't know safe mode's token, learns from
+			// this answer that the daemon can't install, and installs itself.
+			s.safeRefuse(w, r)
 			return
 		}
 		if r.Method != http.MethodGet {

@@ -4,7 +4,9 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -297,13 +299,41 @@ func (c Config) ReminderFooter() string {
 
 // WebURL is the address to open in the browser (localhost rather than 127.0.0.1, same server).
 func (c Config) WebURL() string {
-	return "http://" + strings.Replace(c.WebAddr, "127.0.0.1", "localhost", 1)
+	if host, port, err := net.SplitHostPort(c.WebAddr); err == nil && host == "127.0.0.1" {
+		return "http://localhost:" + port
+	}
+	return "http://" + c.WebAddr
 }
 
-// AllowedHosts are the Host headers the web server accepts (guards against DNS rebinding).
+// AllowedHosts are the Host headers the web server accepts (guards against DNS rebinding): the address it listens on,
+// as a browser writes it ([::1]:9000 for IPv6), and the usual names of this computer with its port.
 func (c Config) AllowedHosts() []string {
-	_, port, _ := strings.Cut(c.WebAddr, ":")
-	return []string{"127.0.0.1:" + port, "localhost:" + port}
+	host, port, err := net.SplitHostPort(c.WebAddr)
+	if err != nil {
+		return nil
+	}
+	hosts := []string{net.JoinHostPort(host, port)}
+	for _, h := range []string{"127.0.0.1", "localhost", "::1"} {
+		if hp := net.JoinHostPort(h, port); !slices.Contains(hosts, hp) {
+			hosts = append(hosts, hp)
+		}
+	}
+	return hosts
+}
+
+// LoopbackAddr says what is wrong with addr as the page's address (nil: nothing): it must be host:port on this
+// computer only, 127.0.0.0/8, ::1 or localhost. The page has no login, so any other address (0.0.0.0, a LAN address, a
+// name) would serve it to the network.
+func LoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+		return errors.New("must be host:port on this computer, e.g. 127.0.0.1:12346")
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("must be on this computer only (127.0.0.1, localhost or [::1]): the page has no login, " +
+			"so another address would serve it to the network")
+	}
+	return nil
 }
 
 // settings are the values read from config.env, by name without the PERSONAL_REVIEW_BOT_ prefix.

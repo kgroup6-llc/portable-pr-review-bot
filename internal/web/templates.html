@@ -73,6 +73,7 @@
   .brand .lvl.l2 { background: var(--red); box-shadow: 0 0 10px rgba(255,93,108,.4); }
   .brand .lvl.l3 { background: var(--accent); box-shadow: 0 0 10px rgba(94,230,255,.35); }
   .brand .lvl.l4 { background: #8593a0; box-shadow: none; }
+  .brand .lvl.lsafe { background: var(--red); color: #fff; box-shadow: 0 0 10px rgba(255,93,108,.55); }
   .brand .lvl.l0 { background: transparent; border: 1px solid var(--s2); color: var(--sub); box-shadow: none; }
   .brand .lvl { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: -4px; border-radius: 5px;
                 background: var(--peach); color: var(--base); font: 700 11px/1 var(--mono); box-shadow: 0 0 10px rgba(255,181,71,.35); }
@@ -818,7 +819,8 @@
 {{define "icon-down"}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa0ac" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>{{end}}
 
 {{define "top"}}{{$h := header}}<header class="top">
-  {{with $h}}<a class="brand" href="/" aria-label="DIFFCON level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}. Home" title="Level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl l{{.Level}}" aria-hidden="true">{{if .Level}}{{.Level}}{{else}}?{{end}}</span></a>
+  {{with $h}}{{if .Safe}}<a class="brand" href="/settings" aria-label="DIFFCON: safe mode — the bot is not running" title="Safe mode: the bot is not running">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl lsafe" aria-hidden="true">!</span></a>
+  {{else}}<a class="brand" href="/" aria-label="DIFFCON level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}. Home" title="Level {{if .Level}}{{.Level}}{{else}}unknown{{end}}: {{.LevelText}}">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span><span class="lvl l{{.Level}}" aria-hidden="true">{{if .Level}}{{.Level}}{{else}}?{{end}}</span></a>{{end}}
   {{else}}<a class="brand" href="/" aria-label="DIFFCON home">{{template "logo"}}<span class="wm">DIFF<b>CON</b></span></a>{{end}}
   <nav class="nav" aria-label="Main">
     <a href="/"{{if eq .Nav "reviews"}} aria-current="page"{{end}}>Reviews</a>
@@ -832,13 +834,14 @@
       <span class="sub"><span class="count-n">{{.Running}}</span> running</span></a>
     {{if .Daemon}}{{if .Watching}}<span class="chip"><span class="dot watching"></span><b>Watching</b><span class="sub">checked {{ago .LastPoll}}</span></span>
     {{else}}<span class="chip"><span class="dot bad"></span><b>Not watching</b><span class="sub">{{if .LastPoll.IsZero}}no check yet{{else}}last check {{ago .LastPoll}}{{end}}</span></span>{{end}}
+    {{else if .Safe}}<span class="chip" title="The configuration has problems: no polling, no reviews, no updates until they're fixed in Settings"><span class="dot bad"></span><b>Safe mode</b><span class="sub">not running</span></span>
     {{else}}<span class="chip" title="Started with personal-review-bot page: no polling, no reviews, no updates"><span class="dot"></span><b>Page only</b></span>{{end}}
     <form class="hsw" method="post" action="/settings"><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{navPath $.Nav}}">
       <input type="hidden" name="AUTO_REVIEW" value="{{if .Manual}}1{{else}}0{{end}}">
-      <button class="hswitch" aria-pressed="{{if .Manual}}false{{else}}true{{end}}"{{if .ReviewLocked}} disabled title="Set in the environment"{{else}} title="{{if .Manual}}Off: new requests wait under Stuck until you start them. Click to review on its own{{else}}On: requests are reviewed as they come. Click to hold them for you instead{{end}}"{{end}}><span class="trk"></span>Auto-review</button></form>
+      <button class="hswitch" aria-pressed="{{if or .Manual .Safe}}false{{else}}true{{end}}"{{if .Safe}} disabled aria-disabled="true" title="Paused in safe mode"{{else if .ReviewLocked}} disabled title="Set in the environment"{{else}} title="{{if .Manual}}Off: new requests wait under Stuck until you start them. Click to review on its own{{else}}On: requests are reviewed as they come. Click to hold them for you instead{{end}}"{{end}}><span class="trk"></span>Auto-review</button></form>
     <form class="hsw" method="post" action="/settings"{{if not .AutoApprove}} data-confirm="Approve PRs under your name on their own when a review scores {{.AutoApproveAt}} or more with nothing to post?"{{end}}><input type="hidden" name="csrf" value="{{.Token}}"><input type="hidden" name="back" value="{{navPath $.Nav}}">
       <input type="hidden" name="AUTO_APPROVE" value="{{if .AutoApprove}}0{{else}}1{{end}}">
-      <button class="hswitch yours" aria-pressed="{{if .AutoApprove}}true{{else}}false{{end}}"{{if .ApproveLocked}} disabled title="Set in the environment"{{else}} title="Approves under your name, strictly at {{.AutoApproveAt}}/100 or more with nothing to post"{{end}}><span class="trk"></span>Auto-approve ≥ {{.AutoApproveAt}}</button></form>
+      <button class="hswitch yours" aria-pressed="{{if and .AutoApprove (not .Safe)}}true{{else}}false{{end}}"{{if .Safe}} disabled aria-disabled="true" title="Paused in safe mode"{{else if .ApproveLocked}} disabled title="Set in the environment"{{else}} title="Approves under your name, strictly at {{.AutoApproveAt}}/100 or more with nothing to post"{{end}}><span class="trk"></span>Auto-approve ≥ {{.AutoApproveAt}}</button></form>
     {{with .Usage}}<span class="chip sub" title="Claude plan usage"><span>Plan</span>
       <span class="usage">5h <span class="meter"><span style="width: {{.FiveHour}}%"></span></span> <b>{{.FiveHour}}%</b></span>
       <span class="usage">week <span class="meter"><span style="width: {{.Week}}%"></span></span> <b>{{.Week}}%</b></span>
@@ -1535,14 +1538,16 @@
     <div class="hd"><h2 id="h-account">Account</h2>
       <p class="desc">Every comment and approval goes out as this GitHub account: the one <code>gh</code> is logged in as.
         To change it, log <code>gh</code> in as someone else and restart.</p></div>
-    {{with .Account}}<div class="acct">
+    {{if .Safe}}<div class="acct"><span class="face" aria-hidden="true">?</span>
+      <div class="who"><b>Account: not checked in safe mode</b><span class="hint">GitHub isn't asked until the configuration's problems are fixed.</span></div></div>
+    {{else}}{{with .Account}}<div class="acct">
       {{if .Avatar}}<img class="face" src="/avatar" width="56" height="56" alt="">{{else}}<span class="face" aria-hidden="true">{{initial .Login}}</span>{{end}}
       <div class="who"><b>Acting as @{{.Login}}</b>{{with .Name}}<span class="sub">{{.}}</span>{{end}}
         {{if .Orgs}}<div class="orgs"><span class="of">Member of</span>{{range .Orgs}}<span class="org{{if .Watched}} on{{end}}">{{if .Watched}}{{template "i-tick"}}{{.Name}} · watched{{else}}{{.Name}}{{end}}</span>{{end}}</div>{{end}}
         {{with .NotMember}}<span class="hint">This account isn't a member of {{.}}, which it is set to watch.</span>{{end}}
         {{with .Err}}<span class="hint">GitHub couldn't be asked just now: {{.}}</span>{{end}}</div>
       {{with .URL}}<a class="btn small out" href="{{.}}" target="_blank" rel="noopener">{{template "i-github"}}Open on GitHub{{template "i-ext"}}</a>{{end}}
-    </div>{{end}}
+    </div>{{end}}{{end}}
   </section>
 
   <section class="set" id="reviewing" aria-labelledby="h-reviewing">

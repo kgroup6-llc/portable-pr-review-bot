@@ -132,7 +132,7 @@ func TestSafeModeSeesAHandEdit(t *testing.T) {
 	path := filepath.Join(dir, "config.env")
 	_ = os.WriteFile(path, []byte("ADDR="+freeAddr(t)+"\nPARALEL=3\n"), 0o600)
 	cfg := config.LoadFrom(dir)
-	_, problems := config.ValidateDir(dir)
+	_, problems := config.ValidateDir(dir, config.Service)
 	done := make(chan error, 1)
 	go func() { done <- runSafe(context.Background(), cfg, problems) }()
 	time.Sleep(200 * time.Millisecond)
@@ -157,5 +157,76 @@ func TestSafeAddr(t *testing.T) {
 		if got := safeAddr(addr); got != want {
 			t.Errorf("safeAddr(%q) = %q, want %q", addr, got, want)
 		}
+	}
+}
+
+// When its address is taken, safe mode doesn't exit: it tries again, and moves to the other address, saying so once;
+// the re-check goes on meanwhile.
+func TestSafeModeWhenItsAddressIsTaken(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	fallback := freeAddr(t)
+	oldFallback, oldTries := safeFallback, bindTriesEach
+	safeFallback, bindTriesEach = func() string { return fallback }, 1
+	t.Cleanup(func() { safeFallback, bindTriesEach = oldFallback, oldTries })
+
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("ADDR="+taken.Addr().String()+"\nPARALEL=3\n"), 0o600)
+	cfg := config.LoadFrom(dir)
+	_, problems := config.ValidateDir(dir, config.Service)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runSafe(ctx, cfg, problems) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if resp, err := http.Get("http://" + fallback + "/settings"); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("safe mode didn't move its page to the other address")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("safe mode ended (%v) though only its address was taken", err)
+	default:
+	}
+	cancel()
+	<-done
+}
+
+// A fixed version installed while in safe mode (by hand, or by `personal-review-bot update`) takes over: safe mode
+// sees its binary replaced and starts again.
+func TestSafeModeStartsAReplacedBinary(t *testing.T) {
+	oldCheck, oldExe := safeRecheck, executable
+	bin := filepath.Join(t.TempDir(), "personal-review-bot")
+	_ = os.WriteFile(bin, []byte("old"), 0o755)
+	safeRecheck, executable = 50*time.Millisecond, func() (string, error) { return bin, nil }
+	t.Cleanup(func() { safeRecheck, executable = oldCheck, oldExe })
+
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("ADDR="+freeAddr(t)+"\nPARALEL=3\n"), 0o600)
+	cfg := config.LoadFrom(dir)
+	_, problems := config.ValidateDir(dir, config.Service)
+	done := make(chan error, 1)
+	go func() { done <- runSafe(context.Background(), cfg, problems) }()
+	time.Sleep(200 * time.Millisecond)
+	next := bin + ".new"
+	_ = os.WriteFile(next, []byte("the fixed version"), 0o755)
+	_ = os.Rename(next, bin) // as update.Install does
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrRestart) {
+			t.Errorf("safe mode ended with %v, want ErrRestart", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a replaced binary didn't end safe mode")
 	}
 }

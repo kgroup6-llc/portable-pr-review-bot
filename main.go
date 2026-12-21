@@ -57,7 +57,9 @@ const usage = `personal-review-bot: reviews PRs where your review is requested d
   personal-review-bot map stats             the maps the database holds
   personal-review-bot map clear [<repo>]    remove one repo's map, or every map
   personal-review-bot map example           print a made-up example map, to see the format
-  personal-review-bot config check          check config.env and the channel files as the bot does when it starts
+  personal-review-bot config check [--service]
+                                            check config.env and the channel files as the bot does when it starts;
+                                            --service checks this environment as the bot's own
   personal-review-bot version               the version of this build
   personal-review-bot update [--check]      install the newest release (through the daemon when it runs);
                                             --check only says whether there is one
@@ -116,7 +118,7 @@ func main() {
 // the Settings page's range, a setting no longer used) only go to the log. The daemon doesn't go through here: on a
 // configuration with problems it serves the page in safe mode, to fix them there.
 func withValidConfig(cfg config.Config, run func() error) error {
-	notes, err := config.ValidateDir(cfg.ConfigDir)
+	notes, err := config.ValidateDir(cfg.ConfigDir, config.Shell)
 	for _, n := range notes {
 		log.Printf("config: %s", n)
 	}
@@ -128,11 +130,18 @@ func withValidConfig(cfg config.Config, run func() error) error {
 }
 
 // configCmd is `config check`: check the configuration as the bot will when it starts, without starting anything.
+// Run from a shell, an unset variable a channel names is only noted (the service may set it); --service, as the
+// daemon's update pre-flight runs it, checks with this environment as the bot's own.
 func configCmd(cfg config.Config, args []string, w io.Writer) error {
-	if len(args) != 1 || args[0] != "check" {
-		return fmt.Errorf("usage: personal-review-bot config check")
+	scope := config.Shell
+	switch {
+	case len(args) == 1 && args[0] == "check":
+	case len(args) == 2 && args[0] == "check" && args[1] == "--service":
+		scope = config.Service
+	default:
+		return fmt.Errorf("usage: personal-review-bot config check [--service]")
 	}
-	notes, err := config.ValidateDir(cfg.ConfigDir)
+	notes, err := config.ValidateDir(cfg.ConfigDir, scope)
 	for _, n := range notes {
 		fmt.Fprintln(w, "note:", n)
 	}
@@ -383,6 +392,8 @@ func updateCmd(ctx context.Context, cfg config.Config, args []string) error {
 	case err == nil:
 		fmt.Println(msg)
 		return followUpdate(ctx, st, rel)
+	case errors.Is(err, update.ErrSafeMode):
+		fmt.Println("the daemon is in safe mode, so it can't install; installing here, and it starts the new version within seconds")
 	case !errors.Is(err, update.ErrNoDaemon):
 		return err
 	}
@@ -390,9 +401,9 @@ func updateCmd(ctx context.Context, cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("no daemon running: installing %s in %s\n", rel.Version, exe)
+	fmt.Printf("installing %s in %s\n", rel.Version, exe)
 	step := func(s string) { fmt.Println("  " + s) }
-	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, update.ConfigCheck(cfg.ConfigDir), step); err != nil {
+	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, update.ConfigCheck(cfg.ConfigDir, false), step); err != nil {
 		return err
 	}
 	fmt.Printf("✓ updated to %s (%s)\n", rel.Version, rel.URL)

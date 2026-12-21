@@ -35,7 +35,7 @@ type updater struct {
 }
 
 func newUpdater(d pipeline.Deps, src update.Source, exe string) *updater {
-	return &updater{d: d, src: src, verify: update.Attested, preflight: update.ConfigCheck(d.Cfg.ConfigDir), exe: exe,
+	return &updater{d: d, src: src, verify: update.Attested, preflight: update.ConfigCheck(d.Cfg.ConfigDir, true), exe: exe,
 		current: version.String, drain: make(chan struct{})}
 }
 

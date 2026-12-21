@@ -66,16 +66,26 @@ func (ps Problems) Error() string {
 	return fmt.Sprintf("the configuration has %d %s:\n  %s", len(ps), noun, strings.Join(lines, "\n  "))
 }
 
+// Scope is where the configuration is checked, which decides what the environment can be asked: the service (the
+// daemon, its page and its update pre-flight) runs with the environment the bot will have; a shell (a command, a
+// check run by hand) may not, since the service's manager can set variables a shell doesn't.
+type Scope int
+
+const (
+	Shell Scope = iota
+	Service
+)
+
 // ValidateDir checks the configuration in directory dir. err is nil when there is no problem, else Problems; notes are
 // what runs as it is but is worth tidying.
-func ValidateDir(dir string) (notes Problems, err error) {
-	return ValidateWith(dir, nil, nil)
+func ValidateDir(dir string, scope Scope) (notes Problems, err error) {
+	return ValidateWith(dir, scope, nil, nil)
 }
 
 // ValidateWith checks the configuration in dir as it would be once the Settings page has saved set and unset to
 // config.env (see Save): what it is about to write is checked with everything it isn't.
-func ValidateWith(dir string, set map[string]string, unset []string) (notes Problems, err error) {
-	v := &validation{}
+func ValidateWith(dir string, scope Scope, set map[string]string, unset []string) (notes Problems, err error) {
+	v := &validation{scope: scope}
 	global := v.global(dir, set, unset)
 	v.channels(dir, global)
 	if len(v.problems) > 0 {
@@ -101,6 +111,7 @@ func NewProblems(before, after error) Problems {
 }
 
 type validation struct {
+	scope           Scope
 	problems, notes Problems
 }
 
@@ -116,6 +127,7 @@ func (v *validation) note(file string, line int, key, format string, args ...any
 type setting struct {
 	line       int
 	key, value string
+	quoted     bool // the value was in quotes, so a # in it is part of it
 }
 
 // readSettings reads a KEY=value file as readEnvFile does, keeping each setting's line, and reports the lines that are
@@ -148,10 +160,11 @@ func (v *validation) readSettings(path, file string) []setting {
 			continue
 		}
 		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		quoted := len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0]
+		if quoted {
 			value = value[1 : len(value)-1]
 		}
-		out = append(out, setting{n, key, value})
+		out = append(out, setting{n, key, value, quoted})
 	}
 	if err := sc.Err(); err != nil {
 		v.problem(file, 0, "", "can't be read: %v", err)
@@ -161,6 +174,14 @@ func (v *validation) readSettings(path, file string) []setting {
 
 // settingName is the shape of a setting's name.
 var settingName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// inlineComment reports whether an unquoted value ends in a comment: "80 # strict" is read whole, as the value, so
+// THRESHOLD falls back to its default and a text setting gets the comment in it.
+func inlineComment(s setting) bool {
+	return !s.quoted && (strings.Contains(s.value, " #") || strings.Contains(s.value, "\t#"))
+}
+
+const inlineCommentMsg = "has a comment after its value, which is read as part of it: move the comment to its own line"
 
 // once notes a setting given more than once in a file: the last one counts, which is rarely what was meant.
 func (v *validation) once(file string, ss []setting) {
@@ -206,7 +227,9 @@ var globalRules = func() map[string]rule {
 		m[name] = rule{hard: page(name)}
 	}
 	m["ORG"] = rule{hard: page("ORG")}
-	m["ADDR"] = rule{hard: hostPort, soft: page("ADDR")}
+	m["ADDR"] = rule{hard: LoopbackAddr, soft: page("ADDR")}
+	m["PARALLEL"] = rule{hard: atLeastOne, soft: page("PARALLEL")}
+	m["AGENT_TIMEOUT_MINUTES"] = rule{hard: atLeastOne, soft: page("AGENT_TIMEOUT_MINUTES")}
 	m["MAP_DB"] = rule{hard: mapDB, soft: page("MAP_DB")}
 	m["UPDATE_REPO"] = rule{soft: func(v string) error { // not on the page: set in config.env for a fork's releases
 		if !repoName.MatchString(v) {
@@ -232,18 +255,7 @@ var globalRules = func() map[string]rule {
 		}
 		return nil
 	}}
-	m["GITHUB_APP_KEY_FILE"] = rule{hard: func(v string) error {
-		if v == "" {
-			return nil
-		}
-		if !filepath.IsAbs(v) {
-			return errors.New("must be the absolute path of the App's private-key .pem file")
-		}
-		if fi, err := os.Stat(v); err != nil || !fi.Mode().IsRegular() {
-			return errors.New("must be an existing file: the App's private-key .pem, downloaded from its settings page")
-		}
-		return nil
-	}}
+	m["GITHUB_APP_KEY_FILE"] = rule{} // checked with GITHUB_APP_ID, which it is used with (see together)
 	m["WEBHOOK_ADDR"] = rule{hard: func(v string) error {
 		if v == "" {
 			return nil
@@ -259,9 +271,18 @@ var (
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// splitCount is a regular expression's repeat count with a comma in it, as {1,3} or {2,}.
 	splitCount = regexp.MustCompile(`\{\d*,\d*\}`)
-	// looksSecret is a token pasted where the name of the variable that holds it belongs.
-	looksSecret = regexp.MustCompile(`^(gh[pousr]_|github_pat_|sk-|eyJ)`)
+	// looksSecret is a token pasted where the name of the variable that holds it belongs: GitHub's tokens (and a classic
+	// 40-hex one), Anthropic's and OpenAI's keys, a JWT, a Slack token, an AWS key id.
+	looksSecret = regexp.MustCompile(`^(gh[pousr]_|github_pat_|sk-|eyJ|xox[abps]-|AKIA[0-9A-Z]{12,}|[0-9a-fA-F]{40}$)`)
 )
+
+// atLeastOne is a whole number of 1 or more: 0 reviews at a time stops every review, and 0 minutes fails each one.
+func atLeastOne(v string) error {
+	if n, err := strconv.Atoi(v); err != nil || n < 1 {
+		return errors.New("must be a whole number of 1 or more")
+	}
+	return nil
+}
 
 func wholeNumber(v string) error {
 	if _, err := strconv.Atoi(v); err != nil {
@@ -326,6 +347,10 @@ func (v *validation) global(dir string, set map[string]string, unset []string) m
 	effective := map[string]string{}
 	for _, s := range ss {
 		effective[s.key] = s.value
+		if inlineComment(s) {
+			v.problem(file, s.line, s.key, inlineCommentMsg)
+			continue
+		}
 		v.globalSetting(file, s.line, s.key, s.key, s.value)
 	}
 	for _, name := range slices.Sorted(maps.Keys(globalRules)) {
@@ -357,7 +382,7 @@ func afterSave(ss []setting, set map[string]string, unset []string) []setting {
 	}
 	for _, k := range slices.Sorted(maps.Keys(set)) {
 		if !done[k] {
-			out = append(out, setting{0, k, set[k]})
+			out = append(out, setting{0, k, set[k], false})
 		}
 	}
 	return out
@@ -411,10 +436,16 @@ func (v *validation) together(file string, s map[string]string) {
 	if err1 == nil && err2 == nil && least <= save {
 		v.note(file, 0, "MIN_AT", "is not above SAVE_AT (%d), so the cheapest models start together with the cheaper ones", save)
 	}
-	switch id, key := s["GITHUB_APP_ID"] != "", s["GITHUB_APP_KEY_FILE"] != ""; {
-	case id && !key:
+	switch id, key := s["GITHUB_APP_ID"] != "", s["GITHUB_APP_KEY_FILE"]; {
+	case id && key == "":
 		v.problem(file, 0, "GITHUB_APP_ID", "needs GITHUB_APP_KEY_FILE, the App's private key: set both, or neither")
-	case key && !id:
+	case id && !filepath.IsAbs(key):
+		v.problem(file, 0, "GITHUB_APP_KEY_FILE", "must be the absolute path of the App's private-key .pem file")
+	case id:
+		if fi, err := os.Stat(key); err != nil || !fi.Mode().IsRegular() {
+			v.problem(file, 0, "GITHUB_APP_KEY_FILE", "must be an existing file: the App's private-key .pem, downloaded from its settings page")
+		}
+	case key != "":
 		v.note(file, 0, "GITHUB_APP_KEY_FILE", "is unused without GITHUB_APP_ID: set both to act as a GitHub App, or neither")
 	}
 }
@@ -494,8 +525,14 @@ func (v *validation) selected(ch Channel, global map[string]string) {
 		if name == "" {
 			continue
 		}
-		if _, ok := os.LookupEnv(name); !ok {
-			v.problem(file, 0, key, "names %s, which isn't set in the environment the bot runs with", name)
+		if _, ok := os.LookupEnv(name); ok {
+			continue
+		}
+		// The variable's name is never repeated: it may be a secret pasted in its place that the checks didn't know.
+		if v.scope == Service {
+			v.problem(file, 0, key, "the variable this names isn't set in the environment the bot runs with")
+		} else {
+			v.note(file, 0, key, "the variable this names is not set in this shell's environment; the service may set it")
 		}
 	}
 	if ch.GitHub.App != "" && global["GITHUB_APP_ID"] == "" {
@@ -511,6 +548,8 @@ func (v *validation) channel(path, file string) {
 	for _, s := range ss {
 		got[s.key] = s.value
 		switch {
+		case inlineComment(s):
+			v.problem(file, s.line, s.key, inlineCommentMsg)
 		case slices.Contains(channelKeys, s.key):
 			hard, soft := channelCheck(s.key, s.value)
 			if hard != nil {

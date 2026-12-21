@@ -32,7 +32,7 @@ func configDir(t *testing.T, env string, channels map[string]string) string {
 // check is what ValidateDir finds in dir: its problems (nil: none) and notes.
 func check(t *testing.T, dir string) (problems, notes Problems) {
 	t.Helper()
-	notes, err := ValidateDir(dir)
+	notes, err := ValidateDir(dir, Shell)
 	if err != nil && !errors.As(err, &problems) {
 		t.Fatalf("ValidateDir = %v, want Problems", err)
 	}
@@ -122,8 +122,8 @@ func TestEverySettingHasARule(t *testing.T) {
 	}
 	for _, name := range []string{"STATE_DIR", "CACHE_DIR", "CHANNELS", "DATA_REPO", "GITHUB_APP_ID", "GITHUB_APP_KEY_FILE",
 		"WEBHOOK_ADDR", "AUTO_SEVERITY"} {
-		if r := globalRules[name]; r.hard == nil && r.soft == nil {
-			t.Errorf("%s, which the loader reads, has no rule", name)
+		if _, known := globalRules[name]; !known {
+			t.Errorf("%s, which the loader reads, isn't known", name)
 		}
 	}
 }
@@ -281,8 +281,136 @@ func TestValidateSelectedChannelsOnly(t *testing.T) {
 	want(t, ps, "channels/company.env", 0, "CLAUDE_CONFIG_DIR", "doesn't exist")
 	want(t, ps, "channels/company.env", 0, "GITHUB_APP", "GITHUB_APP_ID")
 
-	ps, _ = check(t, configDir(t, "", map[string]string{"ops.env": "ORG=acme\nGITHUB_TOKEN_ENV=PRB_SURELY_UNSET_XYZ"}))
-	want(t, ps, "channels/ops.env", 0, "GITHUB_TOKEN_ENV", "PRB_SURELY_UNSET_XYZ", "isn't set")
+	// A variable a selected channel names that isn't set: the service's own environment says it is missing; a shell's
+	// may simply not have it, so there it is a note. The name is never repeated: it may be a secret pasted in its place.
+	ops := configDir(t, "", map[string]string{"ops.env": "ORG=acme\nGITHUB_TOKEN_ENV=PRB_SURELY_UNSET_XYZ"})
+	ps, ns := check(t, ops)
+	if ps != nil {
+		t.Errorf("from a shell, an unset variable is a problem: %v", ps)
+	}
+	want(t, ns, "channels/ops.env", 0, "GITHUB_TOKEN_ENV", "not set in this shell's environment; the service may set it")
+	_, err := ValidateDir(ops, Service)
+	var sps Problems
+	if !errors.As(err, &sps) {
+		t.Fatalf("as the service, an unset variable = %v, want a problem", err)
+	}
+	want(t, sps, "channels/ops.env", 0, "GITHUB_TOKEN_ENV", "isn't set in the environment the bot runs with")
+	if strings.Contains(sps.Error()+fmtNotes(ns), "PRB_SURELY_UNSET_XYZ") {
+		t.Error("the variable's name was repeated")
+	}
+}
+
+func fmtNotes(ns Problems) string {
+	var out []string
+	for _, n := range ns {
+		out = append(out, n.String())
+	}
+	return strings.Join(out, "\n")
+}
+
+// The page's address must be on this computer: it has no login. Any other address is a problem (the daemon then runs
+// safe mode on the default address); 127.0.0.0/8, localhost and [::1] are fine. WEBHOOK_ADDR is meant to be reached
+// from outside and keeps its own rule.
+func TestADDRMustBeLoopback(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:12346", "192.168.1.20:12346", "[::]:12346", "bot.example.com:12346", ":12346"} {
+		ps, _ := check(t, configDir(t, "ADDR="+addr, nil))
+		want(t, ps, "config.env", 1, "ADDR", "on this computer only")
+		if LoopbackAddr(addr) == nil {
+			t.Errorf("LoopbackAddr(%q) passed", addr)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:12346", "127.0.0.2:12346", "localhost:12346", "[::1]:9000"} {
+		if ps, _ := check(t, configDir(t, "ADDR="+addr, nil)); ps != nil {
+			t.Errorf("ADDR=%s: %v", addr, ps)
+		}
+	}
+	if ps, _ := check(t, configDir(t, "WEBHOOK_ADDR=0.0.0.0:8080", nil)); ps != nil {
+		t.Errorf("a webhook address reachable from outside: %v", ps)
+	}
+}
+
+// The browser's Host header for each loopback form of the page's address is accepted: IPv6 in brackets, any
+// 127.0.0.0/8 address, and the usual names of this computer.
+func TestAllowedHosts(t *testing.T) {
+	for addr, wants := range map[string][]string{
+		"127.0.0.1:12346": {"127.0.0.1:12346", "localhost:12346", "[::1]:12346"},
+		"127.0.0.2:12346": {"127.0.0.2:12346", "localhost:12346"},
+		"[::1]:9000":      {"[::1]:9000", "localhost:9000", "127.0.0.1:9000"},
+		"localhost:8080":  {"localhost:8080", "127.0.0.1:8080"},
+	} {
+		got := Config{WebAddr: addr}.AllowedHosts()
+		for _, w := range wants {
+			if !slices.Contains(got, w) {
+				t.Errorf("AllowedHosts(%s) = %v, missing %s", addr, got, w)
+			}
+		}
+	}
+	if got := (Config{WebAddr: "[::1]:9000"}).WebURL(); got != "http://[::1]:9000" {
+		t.Errorf("WebURL = %q", got)
+	}
+}
+
+// A token pasted where a variable's name belongs (a classic 40-hex one, or any token shape) is a problem, and its value
+// is never repeated in a problem or a note.
+func TestPastedSecretNeverRepeated(t *testing.T) {
+	for _, secret := range []string{
+		strings.Repeat("ab", 20),               // a classic 40-hex token that starts with a letter
+		strings.Repeat("1f", 20),               // and one that starts with a digit
+		"xo" + "xb-" + strings.Repeat("7", 24), // a Slack token
+		"AK" + "IA" + strings.Repeat("Q", 16),  // an AWS key id
+	} {
+		dir := configDir(t, "", map[string]string{"ops.env": "ORG=acme\nGITHUB_TOKEN_ENV=" + secret})
+		for _, scope := range []Scope{Shell, Service} {
+			notes, err := ValidateDir(dir, scope)
+			var ps Problems
+			if !errors.As(err, &ps) {
+				t.Fatalf("a pasted secret: %v", err)
+			}
+			want(t, ps, "channels/ops.env", 2, "GITHUB_TOKEN_ENV", "the secret itself")
+			if strings.Contains(ps.Error()+fmtNotes(notes), secret) {
+				t.Errorf("the secret was repeated: %v", ps)
+			}
+		}
+	}
+}
+
+// 0 reviews at a time would stop every review, and 0 minutes would fail each one: both must be 1 or more. A poll every
+// 0 seconds is read as it is, with a note.
+func TestAtLeastOne(t *testing.T) {
+	for _, env := range []string{"PARALLEL=0", "PARALLEL=-2", "AGENT_TIMEOUT_MINUTES=0"} {
+		ps, _ := check(t, configDir(t, env, nil))
+		key, _, _ := strings.Cut(env, "=")
+		want(t, ps, "config.env", 1, key, "1 or more")
+	}
+	ps, ns := check(t, configDir(t, "POLL_SECONDS=0", nil))
+	if ps != nil || ns == nil {
+		t.Errorf("POLL_SECONDS=0: problems %v, notes %v; want a note", ps, ns)
+	}
+}
+
+// The App's key file is looked for only when the App is set up; without GITHUB_APP_ID it is unused, a note.
+func TestAppKeyFileOnlyWithTheApp(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone.pem")
+	ps, ns := check(t, configDir(t, "GITHUB_APP_KEY_FILE="+gone, nil))
+	if ps != nil {
+		t.Errorf("a missing key file with no App: %v", ps)
+	}
+	want(t, ns, "config.env", 0, "GITHUB_APP_KEY_FILE", "unused without GITHUB_APP_ID")
+	ps, _ = check(t, configDir(t, "GITHUB_APP_ID=123\nGITHUB_APP_KEY_FILE="+gone, nil))
+	want(t, ps, "config.env", 0, "GITHUB_APP_KEY_FILE", "existing file")
+}
+
+// A comment after a value is read as part of it, so it is a problem that says to move it; in quotes, a # is the
+// value's own.
+func TestInlineComment(t *testing.T) {
+	ps, _ := check(t, configDir(t, "THRESHOLD=80 # strict\nWATERMARK=bot\t# signed\nAPPROVE_TEXT=\"LGTM #1\"\n",
+		map[string]string{"team.env": "ORG=acme # ours"}))
+	want(t, ps, "config.env", 1, "THRESHOLD", "move the comment to its own line")
+	want(t, ps, "config.env", 2, "WATERMARK", "move the comment to its own line")
+	want(t, ps, "channels/team.env", 1, "ORG", "move the comment to its own line")
+	if len(ps) != 3 {
+		t.Errorf("%d problems, want 3 (the quoted # is the value's): %v", len(ps), ps)
+	}
 }
 
 // The channels must go together: no two clash over an org, no two are catch-alls, names differ in more than case,
@@ -320,15 +448,15 @@ func TestValidateChannelsTogether(t *testing.T) {
 // The Settings page checks what it is about to save with everything it doesn't change, against the ORG it will save.
 func TestValidateWith(t *testing.T) {
 	dir := configDir(t, "THRESHOLD=80\nPARALLEL=2\n", nil)
-	if _, err := ValidateWith(dir, map[string]string{"PARALLEL": "4", "MAX_AGE_DAYS": "7"}, []string{"THRESHOLD"}); err != nil {
+	if _, err := ValidateWith(dir, Shell, map[string]string{"PARALLEL": "4", "MAX_AGE_DAYS": "7"}, []string{"THRESHOLD"}); err != nil {
 		t.Errorf("a good save: %v", err)
 	}
 	bad := configDir(t, "THRESHOLD=80\nWHATEVER=1\n", nil)
-	if _, err := ValidateWith(bad, map[string]string{"PARALLEL": "4"}, nil); err == nil ||
+	if _, err := ValidateWith(bad, Shell, map[string]string{"PARALLEL": "4"}, nil); err == nil ||
 		!strings.Contains(err.Error(), "config.env line 2: WHATEVER") {
 		t.Errorf("a save into a file with an unknown setting: %v", err)
 	}
-	if _, err := ValidateWith(bad, nil, []string{"WHATEVER"}); err != nil {
+	if _, err := ValidateWith(bad, Shell, nil, []string{"WHATEVER"}); err != nil {
 		t.Errorf("unsetting the bad line leaves nothing wrong: %v", err)
 	}
 
@@ -337,10 +465,10 @@ func TestValidateWith(t *testing.T) {
 	if ps, _ := check(t, clash); ps == nil {
 		t.Fatal("two channels owning acme didn't clash")
 	}
-	if _, err := ValidateWith(clash, nil, []string{"ORG"}); err != nil {
+	if _, err := ValidateWith(clash, Shell, nil, []string{"ORG"}); err != nil {
 		t.Errorf("clearing ORG is checked against the old one: %v", err)
 	}
-	if _, err := ValidateWith(clash, map[string]string{"ORG": ""}, nil); err != nil {
+	if _, err := ValidateWith(clash, Shell, map[string]string{"ORG": ""}, nil); err != nil {
 		t.Errorf("ORG saved empty is checked against the old one: %v", err)
 	}
 }

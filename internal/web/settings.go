@@ -194,7 +194,7 @@ func (s *server) settingsPage(ctx context.Context, saved config.Config, values m
 	}
 	p.Account = s.account(ctx, config.SplitOrgs(values["ORG"])...)
 	p.Safe = s.safe != nil
-	p.Problems, p.Notes = configState(saved.ConfigDir)
+	p.Problems, p.Notes = configState(saved.ConfigDir, s.scope())
 
 	dir := saved.ConfigDir
 	p.Adding = reviewerRow{ReviewerEdit: agents.ReviewerEdit{Enabled: true}, New: true, Tag: "Yours", Models: modelChoices("")}
@@ -441,8 +441,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	// What is about to be written is checked with the rest of config.env and the channel files, as the bot checks
 	// them when it starts: the page doesn't save a configuration the next start would refuse.
 	if len(set)+len(unset) > 0 {
-		_, before := config.ValidateDir(dir)
-		_, after := config.ValidateWith(dir, set, unset)
+		_, before := config.ValidateDir(dir, s.scope())
+		_, after := config.ValidateWith(dir, s.scope(), set, unset)
 		if added := config.NewProblems(before, after); len(added) > 0 {
 			p := s.settingsPage(r.Context(), saved, form)
 			p.Err = "The bot wouldn't run on the configuration this makes: " + configProblems(added)
@@ -471,10 +471,14 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.apply()
+	applied := s.apply()
 	s.d.Log("settings saved from the page: %s", strings.Join(changed, ", "))
 
 	msg := "Saved " + strings.Join(changed, ", ") + ". It applies from the next review."
+	if !applied && s.safe == nil {
+		msg = "Saved " + strings.Join(changed, ", ") + ", but not applied: the configuration on disk has problems, " +
+			"listed above, and the bot goes on with the settings it has until they're fixed."
+	}
 	if s.safe != nil {
 		msg = "Saved " + strings.Join(changed, ", ") + "."
 		if s.safe.recheck() {
@@ -488,9 +492,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, withMsg(back, msg), http.StatusSeeOther)
 }
 
-// apply has the running bot use the settings as saved. What applies only at start stays as it started: the address
-// the page listens on and the directories the database and clones are in.
-func (s *server) apply() {
+// apply has the running bot use the settings as saved, and says whether it did. What applies only at start stays as
+// it started: the address the page listens on and the directories the database and clones are in.
+func (s *server) apply() bool {
 	running := s.cfg()
 	next := config.LoadFrom(running.ConfigDir)
 	next.WebAddr, next.StateDir, next.CacheDir = running.WebAddr, running.StateDir, running.CacheDir
@@ -500,13 +504,14 @@ func (s *server) apply() {
 	// unusable file leaves the running settings as they are.
 	if err := next.Validate(); err != nil {
 		s.d.Log("settings on disk not applied, still running the previous ones: %v", err)
-		return
+		return false
 	}
-	if _, err := config.ValidateDir(running.ConfigDir); err != nil {
+	if _, err := config.ValidateDir(running.ConfigDir, s.scope()); err != nil {
 		s.d.Log("settings on disk not applied, still running the previous ones: %d problem(s) in the configuration, listed in Settings", countProblems(err))
-		return
+		return false
 	}
 	s.d.Live.Set(next)
+	return true
 }
 
 // countProblems is how many problems err lists.

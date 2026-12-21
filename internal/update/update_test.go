@@ -226,12 +226,17 @@ func TestConfigCheckPreflight(t *testing.T) {
 		}
 		return p
 	}
-	ok := script(`[ "$1 $2" = "config check" ] && [ "$PERSONAL_REVIEW_BOT_CONFIG_DIR" = "` + dir + `" ] || exit 9`)
-	if err := ConfigCheck(dir)(context.Background(), ok); err != nil {
-		t.Errorf("a passing check: %v", err)
+	ok := script(`[ "$1 $2 $3" = "config check " ] && [ "$PERSONAL_REVIEW_BOT_CONFIG_DIR" = "` + dir + `" ] || exit 9`)
+	if err := ConfigCheck(dir, false)(context.Background(), ok); err != nil {
+		t.Errorf("a passing check from a shell: %v", err)
+	}
+	// The daemon checks as the service, with the environment the bot runs with.
+	service := script(`[ "$1 $2 $3" = "config check --service" ] || exit 9`)
+	if err := ConfigCheck(dir, true)(context.Background(), service); err != nil {
+		t.Errorf("a passing check as the service: %v", err)
 	}
 	bad := script(`echo "config.env line 3: PARALEL: is not a setting"; exit 1`)
-	err := ConfigCheck(dir)(context.Background(), bad)
+	err := ConfigCheck(dir, false)(context.Background(), bad)
 	if err == nil || !strings.Contains(err.Error(), "not installed") || !strings.Contains(err.Error(), "PARALEL: is not a setting") {
 		t.Errorf("a failing check: %v", err)
 	}
@@ -268,6 +273,15 @@ func TestRequest(t *testing.T) {
 	srv.Close()
 	if _, err := Request(cfg, st); !errors.Is(err, ErrNoDaemon) {
 		t.Errorf("nothing listening: %v, want ErrNoDaemon", err)
+	}
+	// Safe mode can't install, and keeps its token in memory: its answer says so, and the command installs itself.
+	safe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(SafeModeHeader, "1")
+		http.Error(w, "safe mode", http.StatusServiceUnavailable)
+	}))
+	defer safe.Close()
+	if _, err := Request(config.Config{WebAddr: strings.TrimPrefix(safe.URL, "http://")}, st); !errors.Is(err, ErrSafeMode) {
+		t.Errorf("a daemon in safe mode: %v, want ErrSafeMode", err)
 	}
 }
 

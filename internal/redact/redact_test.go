@@ -29,6 +29,8 @@ func TestSecrets(t *testing.T) {
 		{"jwt " + "ey" + "J" + fill("i", 20) + "." + "ey" + "J" + fill("j", 20) + "." + fill("k", 10), "jwt", fill("j", 8)},
 		{pem("BEGIN") + "\n" + fill("l", 64) + "\n" + pem("END") + " after", "after", fill("l", 8)},
 		{"HTTP 401: Bad credentials; header Authori" + "zation: tok" + "en " + mixed, "Bad credentials", mixed},
+		{"GITHUB_WEBHOOK_SEC" + "RET=" + mixed, "GITHUB_WEBHOOK_SEC" + "RET=[redacted]", mixed},
+		{"client_sec" + "ret: '" + fill("m", 24) + "'", "client_sec" + "ret: '[redacted]'", fill("m", 8)},
 	} {
 		got := Secrets(c.in)
 		if strings.Contains(got, c.gone) || !strings.Contains(got, c.keep) || !strings.Contains(got, "[redacted]") {
@@ -54,6 +56,8 @@ func TestSecretsLeavesMessagesAlone(t *testing.T) {
 		"Invalid API key · Please run /login",
 		"OAuth token has expired. Please obtain a new token or refresh your existing token.",
 		"secret scanning found nothing",
+		"error: secret: not found",
+		"the secret is missing from the vault",
 	} {
 		if got := Secrets(plain); got != plain {
 			t.Errorf("Secrets changed plain text %q to %q", plain, got)

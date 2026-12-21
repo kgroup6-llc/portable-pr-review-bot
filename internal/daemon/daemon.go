@@ -111,7 +111,7 @@ func reviewDeps(ctx context.Context, cfg config.Config, client *gh.Client) (pipe
 }
 
 func Run(ctx context.Context, cfg config.Config) error {
-	notes, problems := config.ValidateDir(cfg.ConfigDir)
+	notes, problems := config.ValidateDir(cfg.ConfigDir, config.Service)
 	for _, n := range notes {
 		log.Printf("config: %s", n)
 	}

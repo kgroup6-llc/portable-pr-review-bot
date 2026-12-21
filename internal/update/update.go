@@ -207,12 +207,17 @@ type Preflight func(ctx context.Context, binary string) error
 
 // ConfigCheck is the Preflight that runs the new binary's `config check` on the configuration in configDir, so an
 // update whose rules this configuration breaks isn't installed: the daemon would start into safe mode, and the other
-// commands would refuse to run. What it found goes into the error, for the page and the log.
-func ConfigCheck(configDir string) Preflight {
+// commands would refuse to run. What it found goes into the error, for the page and the log. service is whether the
+// daemon runs it, with the environment the bot runs with (`config check --service`), or a shell.
+func ConfigCheck(configDir string, service bool) Preflight {
 	return func(ctx context.Context, binary string) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, "config", "check")
+		args := []string{"config", "check"}
+		if service {
+			args = append(args, "--service")
+		}
+		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Env = append(os.Environ(), "PERSONAL_REVIEW_BOT_CONFIG_DIR="+configDir)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -456,6 +461,13 @@ func cmpInt(a, b int) int {
 // ErrNoDaemon means the daemon's page didn't answer, so there is no running daemon to update.
 var ErrNoDaemon = errors.New("the daemon isn't running")
 
+// ErrSafeMode is Request's answer when the daemon runs in safe mode (its configuration has problems): it doesn't
+// install updates, so the command installs itself, and safe mode starts the new binary once it sees it.
+var ErrSafeMode = errors.New("the daemon is in safe mode")
+
+// SafeModeHeader marks safe mode's answer to a request it doesn't serve.
+const SafeModeHeader = "X-Diffcon-Safe-Mode"
+
 // Request asks the running daemon to install the newest release, as the page's button does, and returns what it
 // said. ErrNoDaemon means nothing answered at cfg's address.
 func Request(cfg config.Config, st *store.Store) (string, error) {
@@ -470,6 +482,9 @@ func Request(cfg config.Config, st *store.Store) (string, error) {
 		return "", fmt.Errorf("%w: %v", ErrNoDaemon, err)
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get(SafeModeHeader) != "" {
+		return "", ErrSafeMode
+	}
 	if loc, err := resp.Location(); err == nil {
 		if msg := loc.Query().Get("msg"); msg != "" {
 			return msg, nil

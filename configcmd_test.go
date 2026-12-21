@@ -53,3 +53,34 @@ func TestWithValidConfig(t *testing.T) {
 		t.Errorf("a good config: ran %v, err %v", ran, err)
 	}
 }
+
+// `config check` from a shell notes a variable a channel names that this shell doesn't have (the service may set it);
+// with --service, as the daemon's update pre-flight runs it, it is a problem. Neither repeats the variable's name, nor
+// a secret pasted in its place.
+func TestConfigCheckScopes(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "channels"), 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "channels", "ops.env"), []byte("ORG=acme\nGITHUB_TOKEN_ENV=PRB_SURELY_UNSET_XYZ\n"), 0o600)
+	var out bytes.Buffer
+	if err := configCmd(config.LoadFrom(dir), []string{"check"}, &out); err != nil {
+		t.Errorf("from a shell: %v", err)
+	}
+	if !strings.Contains(out.String(), "not set in this shell's environment; the service may set it") {
+		t.Errorf("from a shell: %q", out.String())
+	}
+	err := configCmd(config.LoadFrom(dir), []string{"check", "--service"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "isn't set in the environment the bot runs with") {
+		t.Errorf("as the service: %v", err)
+	}
+	if strings.Contains(out.String()+err.Error(), "PRB_SURELY_UNSET_XYZ") {
+		t.Error("the variable's name was repeated")
+	}
+
+	secret := strings.Repeat("c0", 20) // a classic 40-hex token, put together at run time
+	_ = os.WriteFile(filepath.Join(dir, "channels", "ops.env"), []byte("ORG=acme\nGITHUB_TOKEN_ENV="+secret+"\n"), 0o600)
+	out.Reset()
+	err = configCmd(config.LoadFrom(dir), []string{"check"}, &out)
+	if err == nil || strings.Contains(out.String()+err.Error(), secret) {
+		t.Errorf("a pasted token: %v, output %q; want a problem that doesn't repeat it", err, out.String())
+	}
+}
