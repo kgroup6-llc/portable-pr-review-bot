@@ -14,6 +14,10 @@
 # reaches the public history; --identity checks the same before a commit is made. Exceptions on purpose, such as an
 # upstream author's address on a ported commit, go in $LEAK_ALLOWED_EMAILS (comma- or space-separated). A failure names
 # the commit, never the address: CI logs of a public repo are public too.
+#
+# Secrets: any added line shaped like a private key or a well-known token (GitHub, AWS, Anthropic, Slack) fails, staged
+# or in the range, with or without a denylist. The failure names the file and the kind, never the value. Test data
+# that needs such a shape is built at runtime ("-----BEGIN " + "RSA PRIVATE KEY-----"), so no literal ever matches.
 set -euo pipefail
 
 range="" message="" identity=""
@@ -99,6 +103,35 @@ if [ -n "$identity" ]; then
       fail=1
     fi
   done
+fi
+
+# 4. Secret-shaped strings in what is added: a private key or a well-known token never enters the repository, not even
+#    as test data (build that at runtime). Only the file and the kind are printed.
+secrets() { # reads a unified diff, prints "file: kind" for each added line that looks like a secret
+  awk '
+    /^\+\+\+ / { file = substr($0, 7); next }
+    /^\+/ {
+      line = substr($0, 2); kind = ""
+      if (line ~ /-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----/) kind = "a private key"
+      else if (line ~ /(^|[^A-Za-z0-9_])(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}/) kind = "a GitHub token"
+      else if (line ~ /github_pat_[A-Za-z0-9_]{60,}/) kind = "a GitHub token"
+      else if (line ~ /(^|[^A-Za-z0-9])AKIA[0-9A-Z]{16}([^A-Za-z0-9]|$)/) kind = "an AWS access key"
+      else if (line ~ /sk-ant-[A-Za-z0-9_-]{20,}/) kind = "an Anthropic key"
+      else if (line ~ /xox[abprs]-[A-Za-z0-9-]{10,}/) kind = "a Slack token"
+      if (kind != "") print file ": " kind
+    }' | sort -u
+}
+if [ -z "$message" ]; then
+  found="$(git diff --cached -U0 --no-color | secrets)"
+  if [ -n "$range" ]; then
+    found="$found"$'\n'"$(git diff -U0 --no-color "$range" | secrets)"
+  fi
+  found="$(grep -v '^$' <<<"$found" | sort -u || true)"
+  if [ -n "$found" ]; then
+    echo "leak-guard: secret-shaped text must not be committed (build test values at runtime):"
+    while IFS= read -r f; do echo "  $f"; done <<<"$found"
+    fail=1
+  fi
 fi
 
 exit "$fail"

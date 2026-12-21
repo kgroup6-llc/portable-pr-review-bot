@@ -177,7 +177,9 @@ account ids, cluster names), any change or commit message with one of those term
 email that is not a GitHub noreply address (`<id>+<login>@users.noreply.github.com`; set it per clone with
 `git config user.email`), so no personal or work address reaches the history. CI checks the files and the emails of
 every commit a pull request or push brings in; an address you allow on purpose goes in the `LEAK_ALLOWED_EMAILS`
-repository variable.
+repository variable. Anything shaped like a private key or a well-known token (GitHub, AWS, Anthropic, Slack) is refused too, even as
+test data: build such a value at runtime (`"-----BEGIN " + "RSA PRIVATE KEY-----"`), so no literal ever reaches a
+secret scanner.
 
 ## Customize the reviewers and prompts
 
