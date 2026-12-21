@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -99,26 +100,30 @@ func NewWithToken(token string) (*Client, error) {
 
 // NewWithAuth builds a client for an identity that authenticates each request itself — a GitHub App installation,
 // whose short-lived token auth refreshes per call by wrapping gh's transport. login is that identity's own login
-// (e.g. "<app>[bot]"), because such a client cannot call GET /user to learn it.
-func NewWithAuth(auth func(http.RoundTripper) http.RoundTripper, login string) (*Client, error) {
-	if auth == nil || login == "" {
-		return nil, fmt.Errorf("github app client needs an auth transport and a login")
+// (e.g. "<app>[bot]"), because such a client cannot call GET /user to learn it. identity names the installation
+// (the App's id and the installation's): its rate limits are kept by it, since the token renews every hour while the
+// limits stay with the installation.
+func NewWithAuth(auth func(http.RoundTripper) http.RoundTripper, login, identity string) (*Client, error) {
+	if auth == nil || login == "" || identity == "" {
+		return nil, fmt.Errorf("github app client needs an auth transport, a login and the installation it acts as")
 	}
-	return newClientWith(clientOpts{auth: auth, login: login}, transport())
+	return newClientWith(clientOpts{auth: auth, login: login, identity: identity}, transport())
 }
 
 // clientOpts selects how a client authenticates: nothing (the ambient gh login), a static token, or an auth transport
 // that signs each request (a GitHub App installation). login, when set, is used as-is instead of a GET /user lookup.
 type clientOpts struct {
-	token string                                    // static token; "" = ambient or auth-wrapped
-	auth  func(http.RoundTripper) http.RoundTripper // wraps the transport to authenticate each request; nil = none
-	login string                                    // known login; "" = learn via GET /user
+	token    string                                    // static token; "" = ambient or auth-wrapped
+	auth     func(http.RoundTripper) http.RoundTripper // wraps the transport to authenticate each request; nil = none
+	login    string                                    // known login; "" = learn via GET /user
+	identity string                                    // an App installation, which its rate limits are kept by ("": the credential)
 }
 
 // newClientWith builds the REST, diff, GraphQL and download clients over base (a seam for tests; production passes
 // transport()), then learns the login unless co.login is set.
 func newClientWith(co clientOpts, base http.RoundTripper) (*Client, error) {
 	rl := newRateLimit(base)
+	rl.identity = co.identity
 	var t http.RoundTripper = rl
 	if co.auth != nil {
 		t = co.auth(rl) // the App's per-request token sits outside the rate limit and gh's retry/keepalive transport
@@ -648,23 +653,26 @@ func (c *Client) ReviewThreads(repo string, number int) ([]Thread, error) {
 const cleanupWaitMax = time.Minute
 
 // discardPending deletes the pending review id that a failed post left on repo#number. It is sent whatever pause the
-// limiter knows of. Refused by a rate limit (403 or 429), it is sent once more after Retry-After (a minute when GitHub
-// names none, and never longer): a DELETE that GitHub refused did nothing, so sending it again is safe. One already
-// gone counts as done. If it still fails, the log names the PR and the review, to delete by hand.
+// limiter knows of. Refused by a rate limit that ends within cleanupWaitMax (GitHub's Retry-After, the reset of a count
+// used up, or a secondary limit, which asks for a minute), it is sent once more after it: a DELETE that GitHub refused
+// did nothing, so sending it again is safe. Any other refusal (no permission, a reset an hour off) isn't waited for.
+// One already gone counts as done. If it still fails, the log names the PR and the review, to delete by hand. While it
+// runs it is among the clean-ups the daemon waits for before it stops or restarts (see WaitForCleanups).
 func (c *Client) discardPending(repo string, number int, id int64) error {
+	p := &pendingCleanup{repo: repo, number: number, id: id}
+	cleanups.add(p)
+	defer cleanups.done(p)
 	path := fmt.Sprintf("repos/%s/pulls/%d/reviews/%d", repo, number, id)
-	ctx, cancel := context.WithTimeout(sendAnyway(context.Background()), 2*cleanupWaitMax+callTimeout)
+	ctx, cancel := context.WithTimeout(sendAnyway(context.Background()), 2*callTimeout+cleanupWaitMax)
 	defer cancel()
 	del := func() error { return c.rest.DoWithContext(ctx, http.MethodDelete, path, nil, nil) }
 	err := del()
 	var he *api.HTTPError
-	if errors.As(err, &he) && (he.StatusCode == http.StatusForbidden || he.StatusCode == http.StatusTooManyRequests) {
-		wait := cleanupWaitMax
-		if ra := parseRetryAfter(he.Headers.Get("Retry-After"), c.clock()); ra > 0 {
-			wait = min(ra, cleanupWaitMax)
-		}
-		if err = c.pauseFor(ctx, wait); err == nil {
-			err = del()
+	if errors.As(err, &he) {
+		if wait, ok := c.limitEnds(he); ok {
+			if err = c.pauseFor(ctx, wait); err == nil {
+				err = del()
+			}
 		}
 	}
 	if errors.As(err, &he) && he.StatusCode == http.StatusNotFound {
@@ -676,6 +684,95 @@ func (c *Client) discardPending(repo string, number int, id int64) error {
 	}
 	return err
 }
+
+// limitEnds says how long until GitHub takes a call it refused with he, when the refusal is a rate limit that ends
+// within cleanupWaitMax; ok is false for any other refusal, or a limit that lasts longer.
+func (c *Client) limitEnds(he *api.HTTPError) (wait time.Duration, ok bool) {
+	if he.StatusCode != http.StatusForbidden && he.StatusCode != http.StatusTooManyRequests {
+		return 0, false
+	}
+	now := c.clock()
+	remaining, hasRemaining := headerInt(he.Headers, "X-RateLimit-Remaining")
+	resetAt, hasReset := headerInt(he.Headers, "X-RateLimit-Reset")
+	switch ra := parseRetryAfter(he.Headers.Get("Retry-After"), now); {
+	case ra > 0:
+		wait = ra
+	case hasRemaining && remaining == 0 && hasReset:
+		wait = max(time.Second, time.Unix(resetAt, 0).Sub(now))
+	case hasRemaining && remaining == 0:
+		return 0, false // used up, with no time named: not one to wait for here
+	case he.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(he.Message), "secondary rate limit"):
+		wait = secondaryFirst
+	default:
+		return 0, false // a refusal that isn't a rate limit: waiting won't change it
+	}
+	return wait, wait <= cleanupWaitMax
+}
+
+// pendingCleanup is a clean-up under way: the pending review id on repo#number.
+type pendingCleanup struct {
+	repo   string
+	number int
+	id     int64
+}
+
+// cleanupSet is the clean-ups under way in this process.
+type cleanupSet struct {
+	mu      sync.Mutex
+	m       map[*pendingCleanup]bool
+	changed chan struct{} // closed when one ends (nil: nobody waits)
+}
+
+var cleanups = &cleanupSet{m: map[*pendingCleanup]bool{}}
+
+func (s *cleanupSet) add(p *pendingCleanup) {
+	s.mu.Lock()
+	s.m[p] = true
+	s.mu.Unlock()
+}
+
+func (s *cleanupSet) done(p *pendingCleanup) {
+	s.mu.Lock()
+	delete(s.m, p)
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
+	s.mu.Unlock()
+}
+
+// WaitForCleanups returns once no clean-up of a failed post is under way in this process, or when ctx ends: then it
+// logs each one still under way, with its PR and pending review, to delete by hand, since the process is about to stop
+// without finishing it. The daemon calls it before it stops or restarts.
+func WaitForCleanups(ctx context.Context, logf func(format string, args ...any)) {
+	for {
+		cleanups.mu.Lock()
+		if len(cleanups.m) == 0 {
+			cleanups.mu.Unlock()
+			return
+		}
+		if cleanups.changed == nil {
+			cleanups.changed = make(chan struct{})
+		}
+		changed := cleanups.changed
+		cleanups.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			cleanups.mu.Lock()
+			for p := range cleanups.m {
+				logf("%s#%d: stopping before the pending review %d a failed post left was deleted: delete it by hand on "+
+					"the PR's page, or every later review of the PR there fails", p.repo, p.number, p.id)
+			}
+			cleanups.mu.Unlock()
+			return
+		}
+	}
+}
+
+// CleanupBudget is how long the daemon gives clean-ups under way before it stops: the longest wait one makes, and
+// its second try.
+const CleanupBudget = cleanupWaitMax + 15*time.Second
 
 // clock, pauseFor and logf are the limiter's, so tests can drive them; a client without one uses the real ones.
 func (c *Client) clock() time.Time {
@@ -720,8 +817,13 @@ func (c *Client) PostReviewWithReplies(repo string, number int, commitSHA, event
 	if len(replies) == 0 {
 		return c.PostReview(repo, number, commitSHA, event, body, comments)
 	}
-	if err := c.held(); err != nil {
-		return "", fmt.Errorf("not started, so nothing is left pending: %w", err)
+	// A post of several calls doesn't start while GitHub's limit holds new work, the reserve included: with a call or
+	// two left, it could make the pending review and then be refused both the submit and the clean-up.
+	if until, paused := c.Paused(); paused {
+		if err := c.held(); err != nil {
+			return "", fmt.Errorf("not started, so nothing is left pending: %w", err)
+		}
+		return "", &RateLimitError{Kind: reserveKind, Until: until}
 	}
 	if comments == nil {
 		comments = []Comment{}

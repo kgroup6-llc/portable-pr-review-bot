@@ -45,7 +45,7 @@ func channelClients(ctx context.Context, channels []config.Channel, ambient *gh.
 			if err != nil {
 				return nil, fmt.Errorf("channel %q github app: %w", ch.Name, err)
 			}
-			c, err := gh.NewWithAuth(app.Transport(installID), login)
+			c, err := gh.NewWithAuth(app.Transport(installID), login, fmt.Sprintf("app %s installation %d", app.ID(), installID))
 			if err != nil {
 				return nil, fmt.Errorf("channel %q github app client: %w", ch.Name, err)
 			}
@@ -197,12 +197,15 @@ func Run(ctx context.Context, cfg config.Config) error {
 		select {
 		case <-ctx.Done():
 			log.Printf("personal-review-bot stopping")
+			waitCleanups()
 			return nil
 		case <-upd.drain:
 			if upd.waitIdle(ctx) != nil {
 				log.Printf("personal-review-bot stopping")
+				waitCleanups()
 				return nil
 			}
+			waitCleanups()
 			log.Printf("personal-review-bot restarting into %s", upd.version())
 			update.SetState(st, "restarting into "+upd.version())
 			update.Restarting(st, version.String())
@@ -210,6 +213,14 @@ func Run(ctx context.Context, cfg config.Config) error {
 		case <-tick.C:
 		}
 	}
+}
+
+// waitCleanups gives the clean-ups of failed posts under way (see gh.WaitForCleanups) up to gh.CleanupBudget to finish
+// before the daemon stops or restarts; one cut off is logged, to delete by hand.
+func waitCleanups() {
+	ctx, cancel := context.WithTimeout(context.Background(), gh.CleanupBudget)
+	defer cancel()
+	gh.WaitForCleanups(ctx, log.Printf)
 }
 
 // servePage runs the page until ctx ends. A panic in it is caught and the page started again, after a pause that

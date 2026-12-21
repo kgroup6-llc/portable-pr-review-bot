@@ -23,6 +23,9 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <!-- On stop, a clean-up of a failed post under way may take up to 75 seconds (see gh.CleanupBudget). -->
+  <key>ExitTimeOut</key>
+  <integer>90</integer>
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>

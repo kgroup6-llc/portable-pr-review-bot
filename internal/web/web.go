@@ -680,7 +680,8 @@ var (
 
 // decideLock serializes the decisions taken on one review. Without it two submits of the page's form — a double
 // click, a request the browser retried — both read the review as still waiting for you and both post to GitHub,
-// which is two reviews on someone's PR under your name. The store claims a queued review the same way (ClaimNext).
+// which is two reviews on someone's PR under your name. A queued review is claimed the same way: store.Claim takes it
+// only while it is still queued.
 func decideLock(id int64) *sync.Mutex {
 	decidingMu.Lock()
 	defer decidingMu.Unlock()

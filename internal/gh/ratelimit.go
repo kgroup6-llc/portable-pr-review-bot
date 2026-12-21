@@ -38,6 +38,7 @@ const (
 	maxPause       = 65 * time.Minute // a reset further off than GitHub's hour is a broken header, not a reason to stop
 	reserveShare   = 50               // below the reserve once remaining <= limit/reserveShare
 	secondaryKind  = "secondary"      // the pause a secondary limit puts on every kind of call
+	reserveKind    = "reserve"        // a multi-step post refused up front below the reserve (see PostReviewWithReplies)
 )
 
 // RateLimitError is a call not sent because GitHub has said no to it for now: its kind's count is used up until its
@@ -48,11 +49,13 @@ type RateLimitError struct {
 }
 
 func (e *RateLimitError) Error() string {
-	what := "GitHub's " + e.Kind + " rate limit is used up"
-	if e.Kind == secondaryKind {
-		what = "GitHub asked to slow down (secondary rate limit)"
+	switch e.Kind {
+	case reserveKind:
+		return fmt.Sprintf("GitHub's hourly allowance is nearly used; try again after %s", e.Until.Local().Format("15:04"))
+	case secondaryKind:
+		return fmt.Sprintf("GitHub asked to slow down (secondary rate limit): calls resume at %s", e.Until.Local().Format("15:04:05"))
 	}
-	return fmt.Sprintf("%s: calls resume at %s", what, e.Until.Local().Format("15:04:05"))
+	return fmt.Sprintf("GitHub's %s rate limit is used up: calls resume at %s", e.Kind, e.Until.Local().Format("15:04:05"))
 }
 
 // limitState is one identity's rate limits.
@@ -61,6 +64,11 @@ type limitState struct {
 	used    map[string]time.Time // kind, or secondaryKind → GitHub said no: no calls of it before then
 	low     map[string]time.Time // kind → below the reserve: no new work of it before then
 	backoff time.Duration        // the next secondary pause when GitHub names no time
+
+	// Kept by identities, under its lock: a state is let go only when no call is using it and none has for a while, so
+	// what a call learns on its way back is never written into a state nobody reads any more.
+	inflight int
+	lastUsed time.Time
 }
 
 func newLimitState() *limitState {
@@ -97,8 +105,9 @@ func (st *limitState) idle(now time.Time) bool {
 	return true
 }
 
-// identities holds each identity's state, keyed by a hash of the credential its calls carry: never the credential
-// itself, which is neither kept nor logged.
+// identities holds each identity's state, keyed by a hash: of the credential a call carries for a token or the ambient
+// login (never the credential itself, which is neither kept nor logged), or of the App and installation for an App,
+// whose token changes every hour while its limits stay.
 type identities struct {
 	mu sync.Mutex
 	m  map[[sha256.Size]byte]*limitState
@@ -109,38 +118,67 @@ var everyone = newIdentities()
 
 func newIdentities() *identities { return &identities{m: map[[sha256.Size]byte]*limitState{}} }
 
-// maxIdentities is how many states are kept before those with nothing paused are let go: an App's installation token
-// changes every hour, and each is an identity of its own.
-const maxIdentities = 64
+// maxIdentities is how many states are kept before old ones are let go, and idleFor how long one must have gone
+// unused, with no call under way and nothing paused, to be let go.
+const (
+	maxIdentities = 64
+	idleFor       = time.Hour
+)
 
-func (ids *identities) of(credential string, now time.Time) *limitState {
-	key := sha256.Sum256([]byte(credential))
+// acquire is the state of the identity keyed key, for a call starting now; release it when the call is done.
+func (ids *identities) acquire(key [sha256.Size]byte, now time.Time) *limitState {
 	ids.mu.Lock()
 	defer ids.mu.Unlock()
-	if st := ids.m[key]; st != nil {
-		return st
+	st := ids.m[key]
+	if st == nil {
+		if len(ids.m) >= maxIdentities {
+			ids.sweep(now)
+		}
+		st = newLimitState()
+		ids.m[key] = st
 	}
-	if len(ids.m) >= maxIdentities {
-		for k, st := range ids.m {
-			st.mu.Lock()
-			idle := st.idle(now)
-			st.mu.Unlock()
-			if idle {
-				delete(ids.m, k)
-			}
+	st.inflight++
+	st.lastUsed = now
+	return st
+}
+
+// release ends a call's use of st.
+func (ids *identities) release(st *limitState, now time.Time) {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
+	st.inflight--
+	st.lastUsed = now
+}
+
+// sweep lets go of the states no call is using, none has used for idleFor, and with nothing paused. ids.mu is held.
+func (ids *identities) sweep(now time.Time) {
+	for k, st := range ids.m {
+		if st.inflight > 0 || now.Sub(st.lastUsed) < idleFor {
+			continue
+		}
+		st.mu.Lock()
+		idle := st.idle(now)
+		st.mu.Unlock()
+		if idle {
+			delete(ids.m, k)
 		}
 	}
-	st := newLimitState()
-	ids.m[key] = st
+}
+
+// of is the state keyed by credential, looked up and marked used now (for tests and a paused test client).
+func (ids *identities) of(credential string, now time.Time) *limitState {
+	st := ids.acquire(sha256.Sum256([]byte(credential)), now)
+	ids.release(st, now)
 	return st
 }
 
 type rateLimit struct {
-	next  http.RoundTripper
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
-	logf  func(format string, args ...any)
-	ids   *identities
+	next     http.RoundTripper
+	now      func() time.Time
+	sleep    func(context.Context, time.Duration) error
+	logf     func(format string, args ...any)
+	ids      *identities
+	identity string // an App installation's: its key, in place of the credential, which changes every hour ("": none)
 
 	mu   sync.Mutex
 	last *limitState // the identity this client's calls last carried (nil: none yet)
@@ -184,9 +222,17 @@ func kindOf(req *http.Request) string {
 	return "core"
 }
 
-// state is the identity req acts as, which becomes this client's.
+// key is what the identity req acts as is kept by: the App installation, or a hash of the credential req carries.
+func (r *rateLimit) key(req *http.Request) [sha256.Size]byte {
+	if r.identity != "" {
+		return sha256.Sum256([]byte("app\x00" + r.identity))
+	}
+	return sha256.Sum256([]byte(req.Header.Get("Authorization")))
+}
+
+// state is the identity req acts as, which becomes this client's, held for the call: release it when it is done.
 func (r *rateLimit) state(req *http.Request) *limitState {
-	st := r.ids.of(req.Header.Get("Authorization"), r.now())
+	st := r.ids.acquire(r.key(req), r.now())
 	r.mu.Lock()
 	r.last = st
 	r.mu.Unlock()
@@ -203,6 +249,7 @@ func (r *rateLimit) current() *limitState {
 func (r *rateLimit) RoundTrip(req *http.Request) (*http.Response, error) {
 	kind := kindOf(req)
 	st := r.state(req)
+	defer func() { r.ids.release(st, r.now()) }()
 	if anyway, _ := req.Context().Value(sendAnywayKey{}).(bool); !anyway {
 		st.mu.Lock()
 		until, by := st.holds(kind)

@@ -11,6 +11,8 @@ ExecStart=__HOME__/.local/bin/personal-review-bot daemon
 Environment="PATH=__PATH__"
 Restart=always
 RestartSec=30
+# On stop, a clean-up of a failed post under way may take up to 75 seconds (see gh.CleanupBudget).
+TimeoutStopSec=90
 
 [Install]
 WantedBy=default.target

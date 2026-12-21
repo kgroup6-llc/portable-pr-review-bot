@@ -1,6 +1,7 @@
 package gh
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -167,7 +168,6 @@ func TestPostCleanupRetriedOnce(t *testing.T) {
 		t.Errorf("calls %v, slept %v: want the DELETE again after 2s", g.calls, clk.slept)
 	}
 
-	refused.headers["Retry-After"] = "600"
 	g = &postGitHub{start: started, reply: answer{status: 502, body: `{}`}, submit: submitted,
 		deletes: []answer{refused, refused}}
 	c, clk, logged := postClient(t, g)
@@ -175,8 +175,8 @@ func TestPostCleanupRetriedOnce(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pending review 77") {
 		t.Errorf("post = %v, want it to name the pending review left", err)
 	}
-	if g.count("DELETE /repos/o/r/pulls/1/reviews/77") != 2 || fmt.Sprint(clk.slept) != "[1m0s]" {
-		t.Errorf("calls %v, slept %v: want two DELETEs a minute apart (Retry-After capped)", g.calls, clk.slept)
+	if g.count("DELETE /repos/o/r/pulls/1/reviews/77") != 2 || fmt.Sprint(clk.slept) != "[2s]" {
+		t.Errorf("calls %v, slept %v: want two DELETEs 2s apart", g.calls, clk.slept)
 	}
 	found := false
 	for _, l := range *logged {
@@ -205,14 +205,96 @@ func TestPostDoesNotStartIntoAPause(t *testing.T) {
 			t.Errorf("%s: sent %v", kind, g.calls)
 		}
 	}
-	// The reserve alone doesn't stop it: a post is part of a review under way.
+	// Below the reserve too: with a call or two left, the start could take the last and strand the pending review.
 	g := &postGitHub{start: started, reply: replied, submit: submitted}
 	c, clk, _, credential := postClientAs(t, g)
 	st := c.rl.ids.of(authHeader(credential), clk.now())
-	st.low["core"] = clk.now().Add(10 * time.Minute)
+	reset := clk.now().Add(10 * time.Minute)
+	st.low["core"] = reset
 	c.rl.last = st
-	if _, err := post(c); err != nil {
-		t.Errorf("below the reserve: post = %v, want it posted", err)
+	_, err := post(c)
+	want := "GitHub's hourly allowance is nearly used; try again after " + reset.Local().Format("15:04")
+	if err == nil || err.Error() != want || len(g.calls) != 0 {
+		t.Errorf("below the reserve: post = %v, sent %v; want %q and nothing sent", err, g.calls, want)
+	}
+}
+
+// The clean-up waits only for a refusal that is a rate limit ending within a minute; anything else (no permission, a
+// count whose reset is far off, a Retry-After past the minute) is logged to delete by hand at once, so a post click
+// doesn't hang.
+func TestPostCleanupWaitsOnlyForALimit(t *testing.T) {
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	usedUp := func(reset time.Time) answer {
+		return answer{status: 403, headers: limits(0, 5000, reset), body: `{"message":"API rate limit exceeded"}`}
+	}
+	for _, c := range []struct {
+		name    string
+		refusal answer
+		slept   string
+		deletes int
+	}{
+		{"no permission", answer{status: 403, body: `{"message":"Resource not accessible by integration"}`}, "[]", 1},
+		{"used up, reset an hour off", usedUp(now.Add(time.Hour)), "[]", 1},
+		{"used up, reset in 10s", usedUp(now.Add(10 * time.Second)), "[10s]", 2},
+		{"Retry-After past the minute", answer{status: 429, headers: map[string]string{"Retry-After": "600"}}, "[]", 1},
+		{"secondary, no time named", answer{status: 403, body: `{"message":"You have exceeded a secondary rate limit"}`}, "[1m0s]", 2},
+	} {
+		g := &postGitHub{start: started, reply: answer{status: 502, body: `{}`}, submit: submitted,
+			deletes: []answer{c.refusal, c.refusal}}
+		cl, clk, logged := postClient(t, g)
+		_, _ = post(cl)
+		if fmt.Sprint(clk.slept) != c.slept || g.count("DELETE /repos/o/r/pulls/1/reviews/77") != c.deletes {
+			t.Errorf("%s: slept %v, DELETEs %d; want %s and %d", c.name, clk.slept,
+				g.count("DELETE /repos/o/r/pulls/1/reviews/77"), c.slept, c.deletes)
+		}
+		if l := strings.Join(*logged, "\n"); !strings.Contains(l, "o/r#1") || !strings.Contains(l, "pending review 77") {
+			t.Errorf("%s: logged %q, want the review to delete by hand", c.name, *logged)
+		}
+	}
+}
+
+// The daemon waits for the clean-ups under way before it stops or restarts; one still under way when it can't wait
+// any longer is logged, with its PR and pending review, to delete by hand.
+func TestWaitForCleanups(t *testing.T) {
+	var logged []string
+	logf := func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	WaitForCleanups(context.Background(), logf) // none under way: at once
+	if len(logged) != 0 {
+		t.Fatalf("logged %q with nothing under way", logged)
+	}
+
+	g := &postGitHub{start: started, reply: answer{status: 502, body: `{}`}, submit: submitted,
+		deletes: []answer{{status: 429, headers: map[string]string{"Retry-After": "30"}}}}
+	c, _, _ := postClient(t, g)
+	release := make(chan struct{})
+	waiting := make(chan struct{}, 1)
+	c.rl.sleep = func(ctx context.Context, d time.Duration) error {
+		waiting <- struct{}{}
+		<-release
+		return nil
+	}
+	posted := make(chan error, 1)
+	go func() { _, err := post(c); posted <- err }()
+	<-waiting // the clean-up waits out the limit
+
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	WaitForCleanups(short, logf)
+	if len(logged) != 1 || !strings.Contains(logged[0], "o/r#1") || !strings.Contains(logged[0], "pending review 77") ||
+		!strings.Contains(logged[0], "by hand") {
+		t.Errorf("cut off: logged %q, want the PR and the review to delete by hand", logged)
+	}
+
+	done := make(chan struct{})
+	go func() { WaitForCleanups(context.Background(), logf); close(done) }()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitForCleanups didn't return once the clean-up was done")
+	}
+	if err := <-posted; err == nil || strings.Contains(err.Error(), "couldn't be deleted") {
+		t.Errorf("post = %v, want the reply's error and the clean-up done", err)
 	}
 }
 

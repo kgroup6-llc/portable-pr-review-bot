@@ -2,12 +2,14 @@ package gh
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -456,17 +458,23 @@ func TestRateLimitPerIdentity(t *testing.T) {
 // Identities with nothing paused are let go once there are many (an App's token changes every hour).
 func TestIdentitiesLetGo(t *testing.T) {
 	ids := newIdentities()
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	busy := ids.of("busy", now)
+	old := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	now := old.Add(2 * time.Hour)
+	busy := ids.of("busy", old)
 	busy.low["core"] = now.Add(time.Hour)
+	recent := ids.of("recent", now.Add(-time.Minute))
 	for i := range maxIdentities + 10 {
-		ids.of(fmt.Sprint("idle-", i), now)
+		ids.of(fmt.Sprint("idle-", i), old)
 	}
+	ids.of("newcomer", now)
 	if len(ids.m) > maxIdentities {
 		t.Errorf("%d identities kept, want at most %d", len(ids.m), maxIdentities)
 	}
 	if ids.of("busy", now) != busy {
 		t.Error("an identity with a pause under way was let go")
+	}
+	if ids.of("recent", now) != recent {
+		t.Error("an identity used within the hour was let go")
 	}
 }
 
@@ -524,5 +532,98 @@ func TestRequestedFromMePages(t *testing.T) {
 	afters = nil
 	if prs, _, _ := c.requestedFromMe(nil, 1); len(prs) != 2 || len(afters) != 1 {
 		t.Errorf("one page read %d PRs in %d calls", len(prs), len(afters))
+	}
+}
+
+// syncClock is a clock safe to read from a call under way while the test moves it.
+type syncClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *syncClock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *syncClock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+
+// A state isn't let go while a call is using it, or soon after: what that call learns on its way back (here a
+// secondary limit's ten minutes) holds the next call, though a sweep ran in between. One long unused, with nothing
+// paused, is let go.
+func TestIdentityInUseOutlivesASweep(t *testing.T) {
+	clk := &syncClock{t: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
+	arrived, answer := make(chan struct{}), make(chan struct{})
+	sent := 0
+	var sentMu sync.Mutex
+	rt := rtFunc(func(req *http.Request) (*http.Response, error) {
+		sentMu.Lock()
+		sent++
+		sentMu.Unlock()
+		arrived <- struct{}{}
+		<-answer
+		return &http.Response{StatusCode: 403, Header: http.Header{"Retry-After": {"600"}}, Body: http.NoBody, Request: req}, nil
+	})
+	r := newRateLimit(rt)
+	r.now, r.logf, r.ids = clk.now, func(string, ...any) {}, newIdentities()
+	r.sleep = func(context.Context, time.Duration) error { return nil }
+	credential := "token " + strings.Repeat("w", 24)
+	send := func() error {
+		req, _ := http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/pulls/1/reviews", nil)
+		req.Header.Set("Authorization", credential)
+		resp, err := r.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- send() }()
+	<-arrived
+
+	stale := clk.now()
+	clk.add(2 * time.Hour)
+	for i := range maxIdentities { // old, idle identities fill the registry
+		r.ids.of(fmt.Sprint("old-", i), stale)
+	}
+	r.ids.acquire(sha256.Sum256([]byte("newcomer")), clk.now()) // and one more starts a sweep
+	if _, kept := r.ids.m[sha256.Sum256([]byte(credential))]; !kept {
+		t.Fatal("the sweep let go of a state a call was using")
+	}
+	if len(r.ids.m) > maxIdentities {
+		t.Errorf("%d states after the sweep, want the idle ones let go", len(r.ids.m))
+	}
+	close(answer)
+	<-done
+	var rl *RateLimitError
+	if err := send(); !errors.As(err, &rl) {
+		t.Errorf("the next call = %v, want it held by what the first one learned", err)
+	}
+	if sent != 1 {
+		t.Errorf("sent %d calls, want the second held", sent)
+	}
+}
+
+// An App installation's limits are kept by the installation, not its token, which renews every hour: a pause and the
+// secondary limit's backoff carry over to the new token.
+func TestAppIdentityOutlivesItsToken(t *testing.T) {
+	r, f, c := limited(answer{status: 403, body: `{"message":"You have exceeded a secondary rate limit"}`})
+	r.identity = "app 12 installation 34"
+	send := func(token string) error {
+		req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/o/r", nil)
+		req.Header.Set("Authorization", "token "+token)
+		resp, err := r.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	first, second := strings.Repeat("a", 30), strings.Repeat("b", 30)
+	_ = send(first) // a minute's pause, with the next one two
+	var rl *RateLimitError
+	if err := send(second); !errors.As(err, &rl) || f.sent != 1 {
+		t.Fatalf("after the token renewed: %v, sent %d; want the pause kept", err, f.sent)
+	}
+	c.t = c.t.Add(time.Minute + time.Second)
+	start := c.t
+	_ = send(second)
+	if until, _ := holding(r, "core"); until.Sub(start) != 2*time.Minute {
+		t.Errorf("the next pause was %v, want the backoff kept (2m)", until.Sub(start))
 	}
 }
