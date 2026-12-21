@@ -422,6 +422,33 @@ func (s *Store) ClaimNext(names []string) (*Review, error) {
 	return s.Get(id)
 }
 
+// Claim marks queued review id as running, as ClaimNext does, and returns it: nil when it is no longer queued (another
+// worker or instance took it first, or it was stopped meanwhile).
+func (s *Store) Claim(id int64) (*Review, error) {
+	var got int64
+	err := s.db.QueryRow(`UPDATE reviews SET status = ?, started_at = ?, stage = 'starting' WHERE id = ? AND status = ?
+	  RETURNING id`, Running, now(), id, Queued).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(got)
+}
+
+// FailRunning marks review id failed with errText if it is still running, and says whether it was: for a review whose
+// run ended without recording how, so it doesn't stay "running" until the next restart.
+func (s *Store) FailRunning(id int64, errText string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '', decision = 'failed', error = ?, finished_at = ?
+	  WHERE id = ? AND status = ?`, Failed, errText, now(), id, Running)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // HeldReviews returns the reviews held back while automatic reviews were off, oldest first: the PRs you can start.
 // Only a PR's latest review counts, and ignored PRs and PRs since merged or closed are left out.
 func (s *Store) HeldReviews() ([]Review, error) {

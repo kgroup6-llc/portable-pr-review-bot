@@ -21,6 +21,7 @@ type Client struct {
 	diff  *api.RESTClient
 	gql   *api.GraphQLClient
 	dl    *http.Client // release asset downloads
+	rl    *rateLimit   // GitHub's rate limits, as its answers report them (nil: not kept, in tests)
 	Login string
 }
 
@@ -114,9 +115,10 @@ type clientOpts struct {
 // newClientWith builds the REST, diff, GraphQL and download clients over base (a seam for tests; production passes
 // transport()), then learns the login unless co.login is set.
 func newClientWith(co clientOpts, base http.RoundTripper) (*Client, error) {
-	t := base
+	rl := newRateLimit(base)
+	var t http.RoundTripper = rl
 	if co.auth != nil {
-		t = co.auth(base) // the App's per-request token sits outside gh's retry/keepalive transport
+		t = co.auth(rl) // the App's per-request token sits outside the rate limit and gh's retry/keepalive transport
 	}
 	// opts applies our transport to every client, and — for a non-ambient identity — a pinned host so go-gh never
 	// falls back to the ambient gh config. A token is used directly; an auth transport sets the real Authorization per
@@ -159,7 +161,7 @@ func newClientWith(co clientOpts, base http.RoundTripper) (*Client, error) {
 		}
 		login = u.Login
 	}
-	return &Client{rest: rest, diff: diff, gql: gql, dl: dl, Login: login}, nil
+	return &Client{rest: rest, diff: diff, gql: gql, dl: dl, rl: rl, Login: login}, nil
 }
 
 // prURL is anchored at the start and takes owner and repo apart, so that only a github.com address parses and
@@ -200,48 +202,86 @@ func requestedQuery(login string, orgs []string) string {
 }
 
 // RequestedFromMe lists open PRs where a review is requested from the logged-in user directly — not via a team.
-// With orgs set, only PRs in those orgs. It also returns how many GitHub matched in all: one search returns at
-// most searchPage of them, and the rest would never be reviewed, so the caller can say so.
+// With orgs set, only PRs in those orgs. It also returns how many GitHub matched in all: the search reads them page by
+// page, but GitHub returns no more than 1000, and any past that would never be reviewed, so the caller can say so.
 func (c *Client) RequestedFromMe(orgs []string) ([]PR, int, error) {
-	const query = `query($q: String!) { search(query: $q, type: ISSUE, first: 50) { issueCount nodes { ... on PullRequest {
+	return c.requestedFromMe(orgs, searchPages)
+}
+
+// searchPages is how many pages of 50 the request search reads: GitHub's search returns no more than 1000 matches.
+const searchPages = 20
+
+// requestedFromMe reads up to pages pages of the search, following its cursor. One page is the usual case; a poll
+// across every org, or many of them, can match more, and the ones past the first page were never reviewed.
+func (c *Client) requestedFromMe(orgs []string, pages int) ([]PR, int, error) {
+	const query = `query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 50, after: $after) {
+	  issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest {
 	  url number title isDraft createdAt updatedAt headRefOid additions deletions changedFiles author { login } repository { nameWithOwner }
 	  timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent {
 	    createdAt requestedReviewer { ... on User { login } } } } } } } } }`
-	var resp struct {
+	type page struct {
 		Search struct {
 			IssueCount int `json:"issueCount"`
-			Nodes      []struct {
-				URL          string                 `json:"url"`
-				Number       int                    `json:"number"`
-				Title        string                 `json:"title"`
-				IsDraft      bool                   `json:"isDraft"`
-				CreatedAt    time.Time              `json:"createdAt"`
-				UpdatedAt    time.Time              `json:"updatedAt"`
-				HeadRefOid   string                 `json:"headRefOid"`
-				Additions    int                    `json:"additions"`
-				Deletions    int                    `json:"deletions"`
-				ChangedFiles int                    `json:"changedFiles"`
-				Author       struct{ Login string } `json:"author"`
-				Repository   struct {
-					NameWithOwner string `json:"nameWithOwner"`
-				} `json:"repository"`
-				TimelineItems struct {
-					Nodes []struct {
-						CreatedAt         time.Time              `json:"createdAt"`
-						RequestedReviewer struct{ Login string } `json:"requestedReviewer"`
-					} `json:"nodes"`
-				} `json:"timelineItems"`
-			} `json:"nodes"`
+			PageInfo   struct {
+				HasNextPage bool   `json:"hasNextPage"`
+				EndCursor   string `json:"endCursor"`
+			} `json:"pageInfo"`
+			Nodes []requestedPR `json:"nodes"`
 		} `json:"search"`
 	}
-	if err := c.gql.Do(query, map[string]interface{}{"q": requestedQuery(c.Login, orgs)}, &resp); err != nil {
-		return nil, 0, err
-	}
 	var out []PR
-	for _, n := range resp.Search.Nodes {
-		if n.Number == 0 {
+	total := 0
+	seen := map[string]bool{}
+	vars := map[string]interface{}{"q": requestedQuery(c.Login, orgs), "after": nil}
+	for range pages {
+		var resp page
+		if err := c.gql.Do(query, vars, &resp); err != nil {
+			return nil, 0, err
+		}
+		total = resp.Search.IssueCount
+		out = append(out, c.requestedPRs(resp.Search.Nodes, seen)...)
+		if !resp.Search.PageInfo.HasNextPage || resp.Search.PageInfo.EndCursor == "" {
+			break
+		}
+		vars["after"] = resp.Search.PageInfo.EndCursor
+	}
+	return out, total, nil
+}
+
+// requestedPR is one PR as the request search returns it.
+type requestedPR = struct {
+	URL          string                 `json:"url"`
+	Number       int                    `json:"number"`
+	Title        string                 `json:"title"`
+	IsDraft      bool                   `json:"isDraft"`
+	CreatedAt    time.Time              `json:"createdAt"`
+	UpdatedAt    time.Time              `json:"updatedAt"`
+	HeadRefOid   string                 `json:"headRefOid"`
+	Additions    int                    `json:"additions"`
+	Deletions    int                    `json:"deletions"`
+	ChangedFiles int                    `json:"changedFiles"`
+	Author       struct{ Login string } `json:"author"`
+	Repository   struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+	TimelineItems struct {
+		Nodes []struct {
+			CreatedAt         time.Time              `json:"createdAt"`
+			RequestedReviewer struct{ Login string } `json:"requestedReviewer"`
+		} `json:"nodes"`
+	} `json:"timelineItems"`
+}
+
+// requestedPRs turns a page of the search into PRs, leaving out what isn't a PR and any PR an earlier page had (the
+// search can shift between pages as PRs are updated).
+func (c *Client) requestedPRs(nodes []requestedPR, seen map[string]bool) []PR {
+	var out []PR
+	for _, n := range nodes {
+		key := fmt.Sprintf("%s#%d", n.Repository.NameWithOwner, n.Number)
+		if n.Number == 0 || seen[key] {
 			continue
 		}
+		seen[key] = true
 		pr := PR{Repo: n.Repository.NameWithOwner, Number: n.Number, URL: n.URL, Title: n.Title,
 			Author: n.Author.Login, HeadSHA: n.HeadRefOid, Draft: n.IsDraft, Additions: n.Additions,
 			Deletions: n.Deletions, Files: n.ChangedFiles, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
@@ -253,7 +293,7 @@ func (c *Client) RequestedFromMe(orgs []string) ([]PR, int, error) {
 		}
 		out = append(out, pr)
 	}
-	return out, resp.Search.IssueCount, nil
+	return out
 }
 
 // byTheBot reports whether a PR comment is one this bot posted. The watermark alone does not say so: it ends

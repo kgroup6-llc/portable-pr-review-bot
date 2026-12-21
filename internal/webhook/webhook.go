@@ -12,10 +12,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/badam1/personal-review-bot/internal/panics"
 )
 
 // maxBody caps a webhook body. GitHub's deliveries are well under this; the cap stops a hostile sender from streaming
@@ -175,12 +178,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The review runs detached from the HTTP response, so it is outside net/http's per-request panic recovery;
 	// guard it so a panic in one review can never take the listener down.
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				h.logf("recovered from a panic reviewing %s#%d: %v", ev.Repo, ev.Number, p)
-			}
-		}()
-		h.Review(base, ev)
+		_ = panics.Do(fmt.Sprintf("webhook %s#%d", ev.Repo, ev.Number), func() error { h.Review(base, ev); return nil })
 	}()
 	w.WriteHeader(http.StatusAccepted)
 }

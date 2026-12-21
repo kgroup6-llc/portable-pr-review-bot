@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/update"
 	"github.com/badam1/personal-review-bot/internal/version"
@@ -57,13 +58,16 @@ func (u *updater) check() (update.Release, bool, error) {
 // loop checks at start and then every checkEvery, until ctx ends, while UPDATE_CHECK is on.
 func (u *updater) loop(ctx context.Context) {
 	for {
-		if u.d.Current().Cfg.UpdateCheck { // off: only when you ask, from the version menu
-			if rel, ok, err := u.check(); err != nil {
-				u.d.Log("update check: %v", err)
-			} else if ok {
-				u.d.Log("update available: %s (running %s)", rel.Version, u.current())
+		_ = panics.Do("update check", func() error {
+			if u.d.Current().Cfg.UpdateCheck { // off: only when you ask, from the version menu
+				if rel, ok, err := u.check(); err != nil {
+					u.d.Log("update check: %v", err)
+				} else if ok {
+					u.d.Log("update available: %s (running %s)", rel.Version, u.current())
+				}
 			}
-		}
+			return nil
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -103,7 +107,10 @@ func (u *updater) Start() (string, error) {
 	update.SetState(u.d.Store, "starting the update to "+rel.Version)
 	go func() {
 		step := func(s string) { update.SetState(u.d.Store, s) }
-		if err := update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step); err != nil {
+		install := func() error {
+			return update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step)
+		}
+		if err := panics.Do("update", install); err != nil {
 			update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))
 			u.d.Log("update to %s failed: %v", rel.Version, err)
 			u.busy.Store(false)

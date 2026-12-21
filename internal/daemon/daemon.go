@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/downstream"
 	"github.com/badam1/personal-review-bot/internal/gh"
 	"github.com/badam1/personal-review-bot/internal/ghapp"
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/store"
 	"github.com/badam1/personal-review-bot/internal/update"
@@ -170,12 +172,13 @@ func Run(ctx context.Context, cfg config.Config) error {
 	}
 
 	go func() {
-		if err := web.Serve(ctx, d, upd); err != nil {
+		if err := panics.Do("confirmation page", func() error { return web.Serve(ctx, d, upd) }); err != nil {
 			log.Printf("confirmation page stopped: %v", err)
 		}
 	}()
+	queue := newFairQueue()
 	for i := range max(cfg.MaxParallel, maxWorkers) {
-		go worker(ctx, d, upd, i)
+		go worker(ctx, d, upd, queue, i)
 	}
 	go watchPRs(ctx, d)
 	go watchDownstream(ctx, d)
@@ -188,7 +191,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 		// Round(0) drops the monotonic reading, so the times compare by the wall clock, which runs on while asleep.
 		if now := time.Now().Round(0); pollDue(now, next, cur.Cfg.PollInterval) {
 			next = now.Add(cur.Cfg.PollInterval)
-			if !poll(cur) {
+			ok := false
+			_ = panics.Do("poll", func() error { ok = poll(cur); return nil })
+			if !ok {
 				next = now.Add(min(pollRetry, cur.Cfg.PollInterval))
 			}
 		}
@@ -241,7 +246,7 @@ func watchPRs(ctx context.Context, d pipeline.Deps) {
 	tick := time.NewTicker(prCheckEvery)
 	defer tick.Stop()
 	for {
-		checkPRs(d.Current(), d.GH.GetPR, time.Now())
+		_ = panics.Do("PR states", func() error { checkPRs(d.Current(), d.GH.GetPR, time.Now()); return nil })
 		select {
 		case <-ctx.Done():
 			return
@@ -260,6 +265,9 @@ func checkPRs(d pipeline.Deps, get func(repo string, number int) (gh.PR, error),
 	}
 	for _, k := range due {
 		pr, err := get(k.Repo, k.Number)
+		if rateLimited(err) {
+			return // the rest wait for the reset, unmarked, so they are first in line after it
+		}
 		if err != nil {
 			log.Printf("%s#%d: couldn't read the PR's state: %v", k.Repo, k.Number, err)
 			_ = d.Store.TouchPR(k.Repo, k.Number)
@@ -294,7 +302,10 @@ func watchDownstream(ctx context.Context, d pipeline.Deps) {
 	tick := time.NewTicker(downstreamCheckEvery)
 	defer tick.Stop()
 	for {
-		checkDownstream(d.Current(), d.GH.ReviewThreads, time.Now())
+		_ = panics.Do("downstream", func() error {
+			checkDownstream(d.Current(), d.GH.ReviewThreads, time.Now())
+			return nil
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -331,6 +342,9 @@ func checkDownstream(d pipeline.Deps, threadsOf func(repo string, number int) ([
 	}
 	for _, k := range order {
 		threads, err := threadsOf(k.repo, k.number)
+		if rateLimited(err) {
+			return // the rest wait for the reset, unmarked: marking them would put them off for downstreamFresh
+		}
 		if err != nil {
 			log.Printf("downstream %s#%d: %v", k.repo, k.number, err)
 			for _, pf := range groups[k] {
@@ -364,15 +378,15 @@ func downstreamState(t gh.Thread) downstream.State {
 
 // seed records the requests that were already open when the bot first started as skipped, so it doesn't fire off
 // a burst of reviews; they can be queued from the TUI.
-// requested lists the open review requests addressed to you, and says so when GitHub matched more than one
-// search returns: the ones left out are never reviewed, and watching several orgs makes that likelier.
+// requested lists the open review requests addressed to you, and says so when GitHub matched more than its search
+// returns (1000): the ones left out are never reviewed.
 func requested(d pipeline.Deps) ([]gh.PR, error) {
 	prs, total, err := d.GH.RequestedFromMe(d.PollOrgs())
 	if err != nil {
 		return nil, err
 	}
 	if total > len(prs) {
-		log.Printf("GitHub matched %d open review requests for you but one search returns %d: %d are not being looked at. Narrow ORG.",
+		log.Printf("GitHub matched %d open review requests for you but its search returns no more than %d: %d are not being looked at. Narrow ORG.",
 			total, len(prs), total-len(prs))
 	}
 	return prs, nil
@@ -402,7 +416,9 @@ func seed(d pipeline.Deps) error {
 func poll(d pipeline.Deps) bool {
 	prs, err := requested(d)
 	if err != nil {
-		log.Printf("poll: %v", err)
+		if !rateLimited(err) { // a pause is logged once, when it begins, not on every try
+			log.Printf("poll: %v", err)
+		}
 		return false
 	}
 	_ = d.Store.SetMeta("last_poll", time.Now().UTC().Format(time.RFC3339))
@@ -489,30 +505,49 @@ const maxWorkers = 4
 
 // worker runs queued reviews until ctx ends or an update is installed. Worker n only takes reviews while PARALLEL is
 // above n, so the number running follows the setting. It counts a review as running from before it claims one, so
-// the restart after an update can't slip in between the claim and the review.
-func worker(ctx context.Context, d pipeline.Deps, upd *updater, n int) {
+// the restart after an update can't slip in between the claim and the review. A panic is caught per review (the review
+// fails, see pipeline.Run) and per turn here, so one bad review or claim never stops the worker or the daemon.
+func worker(ctx context.Context, d pipeline.Deps, upd *updater, queue *fairQueue, n int) {
 	for ctx.Err() == nil && !upd.draining() {
-		cur := d.Current()
-		var r *store.Review
-		var err error
-		upd.running.Add(1)
-		if n < cur.Cfg.MaxParallel {
-			if r, err = cur.Store.ClaimNext(cur.ChannelNames()); err != nil {
-				log.Printf("queue: %v", err)
-			}
-		}
-		if r == nil {
-			upd.running.Add(-1)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(3 * time.Second):
-			}
+		worked := false
+		_ = panics.Do(fmt.Sprintf("worker %d", n), func() error {
+			worked = work(ctx, d, upd, queue, n)
+			return nil
+		})
+		if worked {
 			continue
 		}
-		if err := pipeline.Run(ctx, cur, r.ID); err != nil {
-			log.Printf("%s#%d: %v", r.Repo, r.Number, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
 		}
-		upd.running.Add(-1)
 	}
+}
+
+// work claims one queued review and runs it, and says whether there was one.
+func work(ctx context.Context, d pipeline.Deps, upd *updater, queue *fairQueue, n int) bool {
+	cur := d.Current()
+	upd.running.Add(1)
+	defer upd.running.Add(-1)
+	if n >= cur.Cfg.MaxParallel {
+		return false
+	}
+	r, err := queue.claim(cur)
+	if err != nil {
+		log.Printf("queue: %v", err)
+	}
+	if r == nil {
+		return false
+	}
+	if err := pipeline.Run(ctx, cur, r.ID); err != nil {
+		log.Printf("%s#%d: %v", r.Repo, r.Number, err)
+	}
+	return true
+}
+
+// rateLimited reports whether err is a call held back by GitHub's rate limit, which the client logged when it began.
+func rateLimited(err error) bool {
+	var rl *gh.RateLimitError
+	return errors.As(err, &rl)
 }

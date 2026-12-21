@@ -12,6 +12,7 @@ import (
 
 	"github.com/badam1/personal-review-bot/internal/archmap"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -88,13 +89,17 @@ func (f *fileFill) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case r := <-f.jobs:
-			if files, err := f.read(r.Repo, r.Number); err == nil {
+			_ = panics.Do(fmt.Sprintf("changed files of %s#%d", r.Repo, r.Number), func() error {
+				files, err := f.read(r.Repo, r.Number)
+				if err != nil {
+					return err
+				}
 				paths := make([]string, len(files))
 				for i, x := range files {
 					paths[i] = x.Path
 				}
-				_ = f.save(r.ID, paths)
-			}
+				return f.save(r.ID, paths)
+			})
 			select {
 			case <-ctx.Done():
 				return
