@@ -222,6 +222,7 @@ func Serve(ctx context.Context, d pipeline.Deps, updates Updater) error {
 	header = s.headerView
 	labelsColumn = func() string { return s.cfg().LabelsColumn() }
 	s.fill = newFileFill(d.GH.Files, d.Store.SetFiles)
+	s.fill.held = func() bool { _, paused := d.GH.Paused(); return paused }
 	go s.fill.run(ctx)
 	srv := &http.Server{Addr: d.Cfg.WebAddr, Handler: s.guard(s.routes()),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}

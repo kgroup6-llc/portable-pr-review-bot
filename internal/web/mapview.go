@@ -56,6 +56,7 @@ type fileFill struct {
 	read  func(repo string, number int) ([]gh.File, error)
 	save  func(id int64, paths []string) error
 	gap   time.Duration
+	held  func() bool // GitHub's limit is below the reserve or paused: the backfill, new work, waits (nil: never)
 }
 
 const fillRetry = 10 * time.Minute
@@ -89,6 +90,12 @@ func (f *fileFill) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case r := <-f.jobs:
+			if f.held != nil && f.held() {
+				f.mu.Lock()
+				delete(f.tried, r.ID) // asked again on a later page load, once the limit allows
+				f.mu.Unlock()
+				break
+			}
 			_ = panics.Do(fmt.Sprintf("changed files of %s#%d", r.Repo, r.Number), func() error {
 				files, err := f.read(r.Repo, r.Number)
 				if err != nil {

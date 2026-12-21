@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -171,11 +172,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		}
 	}
 
-	go func() {
-		if err := panics.Do("confirmation page", func() error { return web.Serve(ctx, d, upd) }); err != nil {
-			log.Printf("confirmation page stopped: %v", err)
-		}
-	}()
+	go servePage(ctx, func(ctx context.Context) error { return web.Serve(ctx, d, upd) }, sleepCtx)
 	queue := newFairQueue()
 	for i := range max(cfg.MaxParallel, maxWorkers) {
 		go worker(ctx, d, upd, queue, i)
@@ -212,6 +209,55 @@ func Run(ctx context.Context, cfg config.Config) error {
 			return ErrRestart
 		case <-tick.C:
 		}
+	}
+}
+
+// servePage runs the page until ctx ends. A panic in it is caught and the page started again, after a pause that
+// doubles from pageRestartFirst up to pageRestartMax, so a page that keeps failing doesn't spin; one that ran a while
+// before it failed starts from the shortest pause again. Each try gets a context of its own, ended with it, so what it
+// started (its shutdown watch, the files backfill) ends too. An error (the address is taken) stops it, as before.
+func servePage(ctx context.Context, serve func(context.Context) error, sleep func(context.Context, time.Duration) error) {
+	wait := pageRestartFirst
+	for {
+		try, cancel := context.WithCancel(ctx)
+		started := time.Now()
+		err := panics.Do("confirmation page", func() error { return serve(try) })
+		cancel()
+		var pe *panics.Error
+		if !errors.As(err, &pe) {
+			if err != nil {
+				log.Printf("confirmation page stopped: %v", err)
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > pageHealthy {
+			wait = pageRestartFirst
+		}
+		log.Printf("confirmation page: starting it again in %v, after a panic", wait)
+		if sleep(ctx, wait) != nil {
+			return
+		}
+		wait = min(2*wait, pageRestartMax)
+	}
+}
+
+const (
+	pageRestartFirst = time.Second
+	pageRestartMax   = time.Minute
+	pageHealthy      = 5 * time.Minute // a page up this long before a panic starts again from the shortest pause
+)
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
@@ -258,6 +304,9 @@ func watchPRs(ctx context.Context, d pipeline.Deps) {
 // checkPRs asks GitHub for the state of the PRs due a check and records it. A PR merged or closed while a review of
 // it waited for you leaves "Needs you".
 func checkPRs(d pipeline.Deps, get func(repo string, number int) (gh.PR, error), now time.Time) {
+	if _, paused := d.GH.Paused(); paused {
+		return // a background check is new work: it waits while GitHub's limit is below the reserve or paused
+	}
 	due, err := d.Store.PRsToCheck(now.Add(-prWaitingEvery), now.Add(-prOtherEvery), now.Add(-prRecent), prBatch)
 	if err != nil {
 		log.Printf("PR states: %v", err)
@@ -319,6 +368,9 @@ func watchDownstream(ctx context.Context, d pipeline.Deps) {
 // records what became of it. Findings are grouped by PR, one fetch each; a PR that can't be read is logged and its
 // findings wait their turn with any signal already seen kept, rather than being erased to unknown.
 func checkDownstream(d pipeline.Deps, threadsOf func(repo string, number int) ([]gh.Thread, error), now time.Time) {
+	if _, paused := d.GH.Paused(); paused {
+		return // as checkPRs
+	}
 	before := now.Add(-downstreamFresh).UTC().Format(time.RFC3339)
 	since := now.Add(-downstreamWindow).UTC().Format(time.RFC3339)
 	due, err := d.Store.PostedToCheck(before, since, downstreamBatch)
@@ -379,15 +431,15 @@ func downstreamState(t gh.Thread) downstream.State {
 // seed records the requests that were already open when the bot first started as skipped, so it doesn't fire off
 // a burst of reviews; they can be queued from the TUI.
 // requested lists the open review requests addressed to you, and says so when GitHub matched more than its search
-// returns (1000): the ones left out are never reviewed.
+// returns (gh.SearchMax): the ones left out are never reviewed.
 func requested(d pipeline.Deps) ([]gh.PR, error) {
 	prs, total, err := d.GH.RequestedFromMe(d.PollOrgs())
 	if err != nil {
 		return nil, err
 	}
-	if total > len(prs) {
+	if total > gh.SearchMax {
 		log.Printf("GitHub matched %d open review requests for you but its search returns no more than %d: %d are not being looked at. Narrow ORG.",
-			total, len(prs), total-len(prs))
+			total, gh.SearchMax, total-gh.SearchMax)
 	}
 	return prs, nil
 }
@@ -412,8 +464,17 @@ func seed(d pipeline.Deps) error {
 	return d.Store.SetMeta("seeded", time.Now().UTC().Format(time.RFC3339))
 }
 
-// poll queues the PRs that need a review, and says whether GitHub answered.
+// maxQueuedPerPoll is how many reviews one poll queues on its own. Reading every page of the search, the first poll
+// after an upgrade (or after a long pause) can find hundreds of requests never seen; the rest wait, unrecorded, for
+// the next polls, newest first. What you queue by hand, and webhook reviews, aren't counted.
+const maxQueuedPerPoll = 20
+
+// poll queues the PRs that need a review, and says whether GitHub answered. While GitHub's limit for the account is
+// below the reserve or paused, it doesn't ask (the limiter logged why, once).
 func poll(d pipeline.Deps) bool {
+	if _, paused := d.GH.Paused(); paused {
+		return false
+	}
 	prs, err := requested(d)
 	if err != nil {
 		if !rateLimited(err) { // a pause is logged once, when it begins, not on every try
@@ -422,6 +483,19 @@ func poll(d pipeline.Deps) bool {
 		return false
 	}
 	_ = d.Store.SetMeta("last_poll", time.Now().UTC().Format(time.RFC3339))
+	queueRequested(d, prs, time.Now())
+	return true
+}
+
+// queueRequested records the state of each requested PR and queues those that need a review: at most
+// maxQueuedPerPoll, the most recently updated first.
+func queueRequested(d pipeline.Deps, prs []gh.PR, now time.Time) {
+	type candidate struct {
+		pr      gh.PR
+		channel string
+		source  string
+	}
+	var due []candidate
 	for _, pr := range prs {
 		_ = d.Store.SetPRStatus(pr.Repo, pr.Number, pipeline.PRStatus(pr)) // open or draft: the search finds only those
 		if (pr.Draft && d.Cfg.SkipDrafts) || d.Store.IsIgnored(pr.Repo, pr.Number) {
@@ -436,7 +510,7 @@ func poll(d pipeline.Deps) bool {
 			log.Printf("%s#%d: %v", pr.Repo, pr.Number, err)
 			continue
 		}
-		if idle(pr, d.Cfg.MaxAge, time.Now()) {
+		if idle(pr, d.Cfg.MaxAge, now) {
 			if last == nil { // record it once, so it shows in the TUI and can be reviewed with r
 				days := int(d.Cfg.MaxAge.Hours() / 24)
 				_, _ = d.Store.Insert(&store.Review{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Title: pr.Title,
@@ -446,19 +520,26 @@ func poll(d pipeline.Deps) bool {
 			}
 			continue
 		}
-		source := reviewReason(pr, last)
-		if source == "" {
-			continue
+		if source := reviewReason(pr, last); source != "" {
+			due = append(due, candidate{pr, channel, source})
 		}
+	}
+	slices.SortStableFunc(due, func(a, b candidate) int { return b.pr.UpdatedAt.Compare(a.pr.UpdatedAt) })
+	if len(due) > maxQueuedPerPoll {
+		log.Printf("%d PRs need a review: queueing the %d most recently updated now, the other %d on the next polls",
+			len(due), maxQueuedPerPoll, len(due)-maxQueuedPerPoll)
+		due = due[:maxQueuedPerPoll]
+	}
+	for _, c := range due {
+		pr := c.pr
 		if _, err := d.Store.Insert(&store.Review{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, Title: pr.Title,
-			Author: pr.Author, HeadSHA: pr.HeadSHA, Status: store.Queued, Source: source, Channel: channel,
+			Author: pr.Author, HeadSHA: pr.HeadSHA, Status: store.Queued, Source: c.source, Channel: c.channel,
 			Additions: pr.Additions, Deletions: pr.Deletions, Files: pr.Files}); err != nil {
 			log.Printf("queue %s#%d: %v", pr.Repo, pr.Number, err)
 			continue
 		}
-		log.Printf("%s#%d: queued (%s, by @%s)", pr.Repo, pr.Number, source, pr.Author)
+		log.Printf("%s#%d: queued (%s, by @%s)", pr.Repo, pr.Number, c.source, pr.Author)
 	}
-	return true
 }
 
 // idle reports whether a PR has had no activity (commits, comments, reviews, edits) for longer than maxAge (0 = no

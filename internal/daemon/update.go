@@ -59,7 +59,9 @@ func (u *updater) check() (update.Release, bool, error) {
 func (u *updater) loop(ctx context.Context) {
 	for {
 		_ = panics.Do("update check", func() error {
-			if u.d.Current().Cfg.UpdateCheck { // off: only when you ask, from the version menu
+			// Off: only when you ask, from the version menu. A background check is new work, so it waits while GitHub's
+			// limit is below the reserve or paused.
+			if _, paused := u.d.GH.Paused(); u.d.Current().Cfg.UpdateCheck && !paused {
 				if rel, ok, err := u.check(); err != nil {
 					u.d.Log("update check: %v", err)
 				} else if ok {

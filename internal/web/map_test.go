@@ -298,3 +298,41 @@ func TestReviewMap(t *testing.T) {
 		t.Errorf("the Map off: %d", code)
 	}
 }
+
+// While GitHub's limit holds new work, the backfill reads nothing, and what it was asked for is asked again later.
+func TestFileFillWaitsForTheLimit(t *testing.T) {
+	var mu sync.Mutex
+	reads := 0
+	f := newFileFill(func(string, int) ([]gh.File, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		return nil, nil
+	}, func(int64, []string) error { return nil })
+	f.gap = time.Millisecond
+	held := make(chan bool, 1)
+	held <- true
+	var checks sync.WaitGroup
+	checks.Add(1)
+	f.held = func() bool {
+		defer checks.Done()
+		return <-held
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.run(ctx)
+	f.want(store.Review{ID: 1, Repo: "acme/web", Number: 1})
+	checks.Wait()
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	if reads != 0 {
+		t.Errorf("read %d times while held", reads)
+	}
+	mu.Unlock()
+	f.mu.Lock()
+	_, tried := f.tried[1]
+	f.mu.Unlock()
+	if tried {
+		t.Error("a job dropped while held is marked tried, so it isn't asked again for ten minutes")
+	}
+}

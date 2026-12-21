@@ -8,12 +8,19 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// placeholder stands in for a token: the fake GitHub doesn't read it.
-const placeholder = "placeholder"
+// credentials numbers the test credentials handed out.
+var credentials atomic.Int64
+
+// testCredential is a credential for a test's clients, put together at run time and different on every call (a test
+// run again with -count included), so clients of different tests or runs never share a rate-limit state.
+func testCredential(t *testing.T) string {
+	return fmt.Sprintf("credential-of-%s-%d", t.Name(), credentials.Add(1))
+}
 
 // fakeGitHub answers each call with the first of its answers, taking it off unless it is the last, and counts the
 // calls that reached it.
@@ -64,8 +71,16 @@ func limited(answers ...answer) (*rateLimit, *fakeGitHub, *clock) {
 	f := &fakeGitHub{answers: answers}
 	c := &clock{t: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
 	r := newRateLimit(f)
-	r.now, r.sleep, r.logf = c.now, c.sleep, func(string, ...any) {}
+	r.now, r.sleep, r.logf, r.ids = c.now, c.sleep, func(string, ...any) {}, newIdentities()
 	return r, f, c
+}
+
+// holding is until when r refuses calls of kind, and by what.
+func holding(r *rateLimit, kind string) (time.Time, string) {
+	st := r.current()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.holds(kind)
 }
 
 func headers(remaining, limit int, reset time.Time, kind string) map[string]string {
@@ -97,30 +112,82 @@ func TestRateLimitPlentyLeft(t *testing.T) {
 	}
 }
 
-// Once a fiftieth or less of a kind is left, calls of that kind stop until the reset (failing at once, nothing sent),
-// and other kinds go on.
-func TestRateLimitLowPausesItsKind(t *testing.T) {
+// Below the reserve (a fiftieth or less left), nothing is refused: reads and writes of work under way go through. Only
+// new work waits (Paused) until the reset, and only for the REST and GraphQL counts.
+func TestRateLimitReserveHoldsOnlyNewWork(t *testing.T) {
 	reset := time.Date(2026, 3, 1, 12, 40, 0, 0, time.UTC)
 	r, f, c := limited(answer{status: 200, headers: headers(100, 5000, reset, "core")})
+	cl := &Client{rl: r}
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodGet} {
+		if _, err := call(t, r, m, "/repos/o/r/pulls/1"); err != nil {
+			t.Fatalf("%s below the reserve: %v", m, err)
+		}
+	}
+	if f.sent != 5 || len(c.slept) != 0 {
+		t.Errorf("sent %d of 5, slept %v: the reserve refused or delayed work under way", f.sent, c.slept)
+	}
+	if until, paused := cl.Paused(); !paused || !until.Equal(reset) {
+		t.Errorf("Paused = %v, %v; want new work held until the reset", until, paused)
+	}
+	if cl.held() != nil {
+		t.Errorf("held = %v: the reserve isn't GitHub saying no", cl.held())
+	}
+	c.t = reset.Add(time.Second)
+	if _, paused := cl.Paused(); paused {
+		t.Error("still paused after the reset")
+	}
+}
+
+// With none left, GitHub refuses the calls of that kind until its reset: they fail here at once, nothing sent, and
+// the other kinds go on.
+func TestRateLimitUsedUpHoldsItsKind(t *testing.T) {
+	reset := time.Date(2026, 3, 1, 12, 40, 0, 0, time.UTC)
+	r, f, c := limited(answer{status: 200, headers: headers(0, 5000, reset, "core")})
 	if _, err := call(t, r, http.MethodGet, "/repos/o/r/pulls/1"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := call(t, r, http.MethodGet, "/repos/o/r/pulls/2")
-	var rl *RateLimitError
-	if !errors.As(err, &rl) || rl.Kind != "core" || !rl.Until.Equal(reset) {
-		t.Fatalf("a core call while core is low = %v, want a core RateLimitError until the reset", err)
+	for _, m := range []string{http.MethodGet, http.MethodPost} {
+		_, err := call(t, r, m, "/repos/o/r/pulls/2")
+		var rl *RateLimitError
+		if !errors.As(err, &rl) || rl.Kind != "core" || !rl.Until.Equal(reset) || !strings.Contains(rl.Error(), "used up") {
+			t.Fatalf("a core %s with none left = %v, want a core RateLimitError until the reset", m, err)
+		}
 	}
 	if f.sent != 1 {
-		t.Errorf("sent %d calls, want the paused one not sent", f.sent)
+		t.Errorf("sent %d calls, want the refused ones not sent", f.sent)
 	}
 	f.answers = []answer{{status: 200, headers: headers(4900, 5000, reset, "graphql")}}
 	if _, err := call(t, r, http.MethodPost, "/graphql"); err != nil {
-		t.Errorf("GraphQL was held by core's limit: %v", err)
+		t.Errorf("GraphQL was held by core's count: %v", err)
 	}
 	c.t = reset.Add(time.Second)
 	f.answers = []answer{{status: 200, headers: headers(5000, 5000, reset.Add(time.Hour), "core")}}
 	if _, err := call(t, r, http.MethodGet, "/repos/o/r/pulls/3"); err != nil {
 		t.Errorf("core didn't resume after the reset: %v", err)
+	}
+}
+
+// A refusal with none left (403 or 429 with X-RateLimit-Remaining: 0) is the count running out, not a secondary limit:
+// only its kind waits, until the reset or Retry-After, whichever is later.
+func TestRateLimitUsedUpIsNotSecondary(t *testing.T) {
+	reset := time.Date(2026, 3, 1, 12, 30, 0, 0, time.UTC)
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		h := headers(0, 5000, reset, "core")
+		h["Retry-After"] = "3600" // later than the reset: it wins
+		r, _, c := limited(answer{status: status, headers: h})
+		_, _ = call(t, r, http.MethodGet, "/repos/o/r")
+		if until, by := holding(r, "core"); by != "core" || !until.Equal(c.t.Add(time.Hour)) {
+			t.Errorf("%d with none left: core held until %v by %q, want an hour by core", status, until, by)
+		}
+		if until, _ := holding(r, "graphql"); !until.IsZero() {
+			t.Errorf("%d with none left held GraphQL until %v, as a secondary limit would", status, until)
+		}
+	}
+	r, _, c := limited(answer{status: http.StatusTooManyRequests,
+		headers: map[string]string{"X-RateLimit-Remaining": "0", "Retry-After": "90"}})
+	_, _ = call(t, r, http.MethodGet, "/repos/o/r")
+	if until, by := holding(r, "core"); by != "core" || !until.Equal(c.t.Add(90*time.Second)) {
+		t.Errorf("429, none left, Retry-After 90, no reset: held until %v by %q", until, by)
 	}
 }
 
@@ -159,7 +226,7 @@ func TestRateLimitSecondaryRetryAfter(t *testing.T) {
 	}
 	var rl *RateLimitError
 	for _, path := range []string{"/repos/o/r", "/graphql", "/search/issues"} {
-		if _, err := call(t, r, http.MethodGet, path); !errors.As(err, &rl) || rl.Kind != allKinds {
+		if _, err := call(t, r, http.MethodGet, path); !errors.As(err, &rl) || rl.Kind != secondaryKind {
 			t.Errorf("%s during a secondary pause = %v, want a secondary RateLimitError", path, err)
 		}
 	}
@@ -185,7 +252,7 @@ func TestRateLimitSecondaryBackoff(t *testing.T) {
 	for range 6 {
 		start := c.t
 		_, _ = call(t, r, http.MethodGet, "/repos/o/r")
-		until, _ := r.pausedUntil("core")
+		until, _ := holding(r, "core")
 		waits = append(waits, until.Sub(start))
 		c.t = until
 	}
@@ -197,7 +264,7 @@ func TestRateLimitSecondaryBackoff(t *testing.T) {
 	_, _ = call(t, r, http.MethodGet, "/repos/o/r")
 	start := c.t
 	_, _ = call(t, r, http.MethodGet, "/repos/o/r")
-	if until, _ := r.pausedUntil("core"); until.Sub(start) != time.Minute {
+	if until, _ := holding(r, "core"); until.Sub(start) != time.Minute {
 		t.Errorf("after a call went through, the next pause was %v, want a minute", until.Sub(start))
 	}
 	if f.sent != 8 {
@@ -222,10 +289,10 @@ func TestRateLimitPlainForbidden(t *testing.T) {
 	r, _, _ = limited(answer{status: 403, headers: headers(0, 5000, reset, "core"),
 		body: `{"message":"API rate limit exceeded for user. (But here's the good news: …)"}`})
 	_, _ = call(t, r, http.MethodGet, "/repos/o/r")
-	if until, by := r.pausedUntil("core"); !until.Equal(reset) || by != "core" {
+	if until, by := holding(r, "core"); !until.Equal(reset) || by != "core" {
 		t.Errorf("core paused until %v by %q, want the reset", until, by)
 	}
-	if until, _ := r.pausedUntil("graphql"); !until.IsZero() {
+	if until, _ := holding(r, "graphql"); !until.IsZero() {
 		t.Errorf("GraphQL paused until %v by core's limit", until)
 	}
 }
@@ -234,7 +301,7 @@ func TestRateLimitPlainForbidden(t *testing.T) {
 func TestRateLimitCapsAPause(t *testing.T) {
 	r, _, c := limited(answer{status: 200, headers: headers(0, 5000, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), "core")})
 	_, _ = call(t, r, http.MethodGet, "/repos/o/r")
-	if until, _ := r.pausedUntil("core"); until.Sub(c.t) != maxPause {
+	if until, _ := holding(r, "core"); until.Sub(c.t) != maxPause {
 		t.Errorf("paused %v, want at most %v", until.Sub(c.t), maxPause)
 	}
 }
@@ -264,25 +331,29 @@ func TestRateLimitKeepsTheBody(t *testing.T) {
 	}
 }
 
-// Paused says whether a review's calls (REST, GraphQL) are held past a short wait; a search pause doesn't count, and
-// a client built without the limiter, or none, is never paused.
+// Paused says whether new work should wait: the REST or GraphQL count below the reserve or used up, or a secondary
+// limit, past a short wait. A search pause doesn't count, nor does a client that hasn't called, or none.
 func TestClientPaused(t *testing.T) {
 	r, _, c := limited(answer{status: 200, headers: headers(0, 30, time.Date(2026, 3, 1, 12, 30, 0, 0, time.UTC), "search")})
 	cl := &Client{rl: r}
+	if _, paused := cl.Paused(); paused {
+		t.Error("a client that hasn't called is paused")
+	}
 	_, _ = call(t, r, http.MethodGet, "/search/issues")
 	if _, paused := cl.Paused(); paused {
-		t.Error("a search pause held a review's calls")
+		t.Error("a search pause held new reviews")
 	}
 	reset := time.Date(2026, 3, 1, 12, 20, 0, 0, time.UTC)
-	r.mu.Lock()
-	r.pause("graphql", reset, c.t)
-	r.mu.Unlock()
+	st := r.current()
+	st.mu.Lock()
+	st.low["graphql"] = reset
+	st.mu.Unlock()
 	if until, paused := cl.Paused(); !paused || !until.Equal(reset) {
 		t.Errorf("Paused = %v, %v; want paused until %v", until, paused, reset)
 	}
 	c.t = reset.Add(-inlineWait)
 	if _, paused := cl.Paused(); paused {
-		t.Error("a pause short enough to wait out in the call still held the review")
+		t.Error("a pause short enough to wait out in the call still held new work")
 	}
 	var none *Client
 	if _, paused := none.Paused(); paused {
@@ -293,24 +364,109 @@ func TestClientPaused(t *testing.T) {
 	}
 }
 
-// Every client keeps the limits: the limiter sits under go-gh, so it sees the call as sent, token and all.
+// Every client keeps the limits: the limiter sits under go-gh, so it sees the call as sent. Below the reserve a review
+// still reads its PR; with none left, it doesn't try.
 func TestClientsKeepTheLimit(t *testing.T) {
 	reset := time.Now().Add(30 * time.Minute)
-	rt := &fakeGitHub{answers: []answer{{status: 200, headers: headers(10, 5000, reset, "core"),
-		body: `{"login":"acme-bot"}`}}}
-	c, err := newClientWith(clientOpts{token: placeholder}, rt)
+	pr := `{"number":1,"state":"open","head":{"sha":"abc"},"base":{"ref":"main"},"user":{"login":"dev"}}`
+	rt := &fakeGitHub{answers: []answer{{status: 200, headers: headers(10, 5000, reset, "core"), body: `{"login":"acme-bot"}`},
+		{status: 200, headers: headers(9, 5000, reset, "core"), body: pr},
+		{status: 200, headers: headers(0, 5000, reset, "core"), body: pr}}}
+	c, err := newClientWith(clientOpts{token: testCredential(t)}, rt)
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.rl.logf = func(string, ...any) {}
 	if _, paused := c.Paused(); !paused {
-		t.Fatal("a client whose GET /user said 10 of 5000 left isn't paused")
+		t.Fatal("a client whose GET /user said 10 of 5000 left doesn't hold new work")
 	}
+	if _, err := c.GetPR("o/r", 1); err != nil {
+		t.Errorf("GetPR below the reserve = %v, want it read", err)
+	}
+	_, _ = c.GetPR("o/r", 1) // answered with none left
 	var rl *RateLimitError
 	if _, err := c.GetPR("o/r", 1); !errors.As(err, &rl) {
-		t.Errorf("GetPR while paused = %v, want a RateLimitError", err)
+		t.Errorf("GetPR with none left = %v, want a RateLimitError", err)
 	}
-	if rt.sent != 1 {
-		t.Errorf("sent %d calls, want only GET /user", rt.sent)
+	if rt.sent != 3 {
+		t.Errorf("sent %d calls, want 3 (the last refused here)", rt.sent)
+	}
+}
+
+// The kind of a call is read from the start of its path, so a repo or owner named "search" or "graphql" is core.
+func TestKindOf(t *testing.T) {
+	for path, want := range map[string]string{
+		"/graphql": "graphql", "/api/graphql": "graphql", "/search/issues": "search", "/api/v3/search/code": "search",
+		"/repos/o/r/pulls/1": "core", "/repos/search/graphql": "core", "/repos/o/search/pulls": "core",
+		"/repos/graphql/r/graphql": "core", "/orgs/search/repos": "core", "/api/v3/repos/o/search": "core",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, "https://api.github.com"+path, nil)
+		if got := kindOf(req); got != want {
+			t.Errorf("kindOf(%s) = %s, want %s", path, got, want)
+		}
+	}
+}
+
+// Clients that act with the same credential share their limits; another credential has its own. The state is kept
+// by a hash of the credential, which is never logged.
+func TestRateLimitPerIdentity(t *testing.T) {
+	reset := time.Date(2026, 3, 1, 12, 40, 0, 0, time.UTC)
+	one, two := "token "+strings.Repeat("q", 24), "token "+strings.Repeat("z", 24)
+	ids := newIdentities()
+	var logged []string
+	mk := func(answers ...answer) (*rateLimit, *fakeGitHub) {
+		r, f, _ := limited(answers...)
+		r.ids, r.now = ids, func() time.Time { return time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC) }
+		r.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+		return r, f
+	}
+	send := func(r *rateLimit, credential, method string) error {
+		req, _ := http.NewRequest(method, "https://api.github.com/repos/o/r", nil)
+		req.Header.Set("Authorization", credential)
+		resp, err := r.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	a, _ := mk(answer{status: 200, headers: headers(0, 5000, reset, "core")})
+	b, fb := mk(answer{status: 200})
+	_ = send(a, one, http.MethodGet)
+	if err := send(b, one, http.MethodGet); err == nil || fb.sent != 0 {
+		t.Errorf("a second client with the same credential = %v, sent %d: want it held too", err, fb.sent)
+	}
+	if err := send(b, two, http.MethodGet); err != nil || fb.sent != 1 {
+		t.Errorf("another credential = %v, sent %d: want its own limits", err, fb.sent)
+	}
+	for k := range ids.m {
+		if strings.Contains(string(k[:]), "qqqq") {
+			t.Error("the state is kept by the credential itself")
+		}
+	}
+	for _, l := range logged {
+		if strings.Contains(l, "qqqq") || strings.Contains(l, "zzzz") {
+			t.Errorf("logged a credential: %q", l)
+		}
+	}
+	if len(logged) == 0 {
+		t.Error("the pause wasn't logged")
+	}
+}
+
+// Identities with nothing paused are let go once there are many (an App's token changes every hour).
+func TestIdentitiesLetGo(t *testing.T) {
+	ids := newIdentities()
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	busy := ids.of("busy", now)
+	busy.low["core"] = now.Add(time.Hour)
+	for i := range maxIdentities + 10 {
+		ids.of(fmt.Sprint("idle-", i), now)
+	}
+	if len(ids.m) > maxIdentities {
+		t.Errorf("%d identities kept, want at most %d", len(ids.m), maxIdentities)
+	}
+	if ids.of("busy", now) != busy {
+		t.Error("an identity with a pause under way was let go")
 	}
 }
 
@@ -349,7 +505,7 @@ func TestRequestedFromMePages(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader(answer)), Request: r}, nil
 	})
-	c, err := newClientWith(clientOpts{token: placeholder, login: "me"}, rt)
+	c, err := newClientWith(clientOpts{token: testCredential(t), login: "me"}, rt)
 	if err != nil {
 		t.Fatal(err)
 	}

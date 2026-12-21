@@ -3,14 +3,21 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/gh/ghtest"
 	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/store"
+	"github.com/badam1/personal-review-bot/internal/update"
 )
 
 // caught counts the panics logged, from any goroutine.
@@ -135,7 +142,7 @@ func TestCheckPRsStopsAtARateLimit(t *testing.T) {
 func TestPollHeldByARateLimit(t *testing.T) {
 	u, _, _ := testUpdater(t, "v1.0.0")
 	d := u.d
-	d.GH = gh.PausedClient("me", time.Now().Add(time.Hour))
+	d.GH = ghtest.PausedClient("me", time.Now().Add(time.Hour))
 	d.Cfg = config.Config{}
 	if poll(d) {
 		t.Error("a poll held by the rate limit said GitHub answered")
@@ -144,5 +151,123 @@ func TestPollHeldByARateLimit(t *testing.T) {
 	var rl *gh.RateLimitError
 	if !errors.As(err, &rl) {
 		t.Errorf("requested = %v, want a RateLimitError", err)
+	}
+}
+
+// One poll queues at most maxQueuedPerPoll reviews on its own, the most recently updated first; the rest aren't
+// recorded, so the next polls queue them.
+func TestQueueRequestedCap(t *testing.T) {
+	u, st, _ := testUpdater(t, "v1.0.0")
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	base := time.Now().Add(-time.Hour)
+	var prs []gh.PR
+	for n := 1; n <= maxQueuedPerPoll+5; n++ {
+		prs = append(prs, gh.PR{Repo: "o/r", Number: n, HeadSHA: "abc", Author: "dev",
+			UpdatedAt: base.Add(time.Duration(n) * time.Minute)})
+	}
+	queued := func() []int {
+		active, _ := st.Active()
+		var ns []int
+		for _, r := range active {
+			ns = append(ns, r.Number)
+		}
+		slices.Sort(ns)
+		return ns
+	}
+	queueRequested(u.d, prs, time.Now())
+	got := queued()
+	if len(got) != maxQueuedPerPoll || got[0] != 6 {
+		t.Fatalf("queued %v, want the %d most recently updated (#6 to #%d)", got, maxQueuedPerPoll, maxQueuedPerPoll+5)
+	}
+	if !strings.Contains(buf.String(), "the other 5 on the next polls") {
+		t.Errorf("log %q: want the deferred count", buf.String())
+	}
+	queueRequested(u.d, prs, time.Now())
+	if got := queued(); len(got) != maxQueuedPerPoll+5 {
+		t.Errorf("after the next poll %d are queued, want all %d", len(got), maxQueuedPerPoll+5)
+	}
+}
+
+// A poll doesn't ask GitHub while its limit holds new work; the background checks wait the same way.
+func TestNewWorkWaitsForTheLimit(t *testing.T) {
+	u, st, _ := testUpdater(t, "v1.0.0")
+	d := u.d
+	d.GH = ghtest.PausedClient("me", time.Now().Add(time.Hour))
+	if poll(d) {
+		t.Error("a poll while paused said GitHub answered")
+	}
+	if st.Meta("last_poll") != "" {
+		t.Error("a poll while paused asked GitHub")
+	}
+	_, _ = st.Insert(&store.Review{Repo: "o/r", Number: 1, Status: store.AwaitingYou})
+	asked := 0
+	checkPRs(d, func(string, int) (gh.PR, error) { asked++; return gh.PR{}, nil }, time.Now())
+	checkDownstream(d, func(string, int) ([]gh.Thread, error) { asked++; return nil, nil }, time.Now())
+	if asked != 0 {
+		t.Errorf("the background checks asked GitHub %d times while paused", asked)
+	}
+}
+
+// The page is started again after a panic, a second later, then two, doubling up to a minute; an error, or the end
+// of the daemon, stops it.
+func TestServePageRestartsAfterAPanic(t *testing.T) {
+	quietPanics(t)
+	runs := 0
+	var slept []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	servePage(context.Background(), func(ctx context.Context) error {
+		if runs++; runs <= 8 {
+			panic("page")
+		}
+		return nil
+	}, sleep)
+	want := "[1s 2s 4s 8s 16s 32s 1m0s 1m0s]"
+	if runs != 9 || fmt.Sprint(slept) != want {
+		t.Errorf("ran %d times, slept %v; want 9 runs and %s", runs, slept, want)
+	}
+
+	runs = 0
+	servePage(context.Background(), func(context.Context) error { runs++; return errors.New("address in use") }, sleep)
+	if runs != 1 {
+		t.Errorf("an error started the page %d times, want once", runs)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runs = 0
+	servePage(ctx, func(context.Context) error { runs++; cancel(); panic("page") }, sleep)
+	if runs != 1 {
+		t.Errorf("after the daemon ended the page started %d times, want once", runs)
+	}
+
+	// Each try runs with a context of its own, ended with it.
+	var tries []context.Context
+	runs = 0
+	servePage(context.Background(), func(ctx context.Context) error {
+		tries = append(tries, ctx)
+		if runs++; runs == 1 {
+			panic("page")
+		}
+		return nil
+	}, sleep)
+	if len(tries) != 2 || tries[0].Err() == nil {
+		t.Error("a try's context wasn't ended with it")
+	}
+}
+
+// The hourly update check is new work too: it waits while GitHub's limit holds new work.
+func TestUpdateCheckWaitsForTheLimit(t *testing.T) {
+	u, st, _ := testUpdater(t, "v0.1.0-beta.1")
+	u.d.Cfg.UpdateCheck = true
+	u.d.GH = ghtest.PausedClient("me", time.Now().Add(time.Hour))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { u.loop(ctx); close(done) }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	<-done
+	if c := update.Load(st); !c.Checked.IsZero() {
+		t.Errorf("checked for releases at %v while paused", c.Checked)
 	}
 }

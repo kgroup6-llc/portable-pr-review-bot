@@ -4,9 +4,12 @@ package gh
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -185,9 +188,6 @@ func ParseURL(u string) (string, int, error) {
 	return m[1] + "/" + m[2], n, nil
 }
 
-// searchPage is how many results one GitHub search returns; RequestedFromMe says when more matched.
-const searchPage = 50
-
 // requestedQuery is the search RequestedFromMe runs. The orgs reach it from ORG, which is refused unless every
 // one of them is an organisation name — by config.Validate before a command that searches starts, and again
 // before settings edited on disk are applied — so none can add a qualifier of its own. GitHub ORs a qualifier
@@ -208,8 +208,11 @@ func (c *Client) RequestedFromMe(orgs []string) ([]PR, int, error) {
 	return c.requestedFromMe(orgs, searchPages)
 }
 
-// searchPages is how many pages of 50 the request search reads: GitHub's search returns no more than 1000 matches.
+// searchPages is how many pages of 50 the request search reads: SearchMax in all.
 const searchPages = 20
+
+// SearchMax is the most a GitHub search returns, however many it matched: the request search reads up to it.
+const SearchMax = searchPages * 50
 
 // requestedFromMe reads up to pages pages of the search, following its cursor. One page is the usual case; a poll
 // across every org, or many of them, can match more, and the ones past the first page were never reviewed.
@@ -641,6 +644,62 @@ func (c *Client) ReviewThreads(repo string, number int) ([]Thread, error) {
 	return out, nil
 }
 
+// cleanupWaitMax is the longest the clean-up of a failed post waits for a rate limit before its one more try.
+const cleanupWaitMax = time.Minute
+
+// discardPending deletes the pending review id that a failed post left on repo#number. It is sent whatever pause the
+// limiter knows of. Refused by a rate limit (403 or 429), it is sent once more after Retry-After (a minute when GitHub
+// names none, and never longer): a DELETE that GitHub refused did nothing, so sending it again is safe. One already
+// gone counts as done. If it still fails, the log names the PR and the review, to delete by hand.
+func (c *Client) discardPending(repo string, number int, id int64) error {
+	path := fmt.Sprintf("repos/%s/pulls/%d/reviews/%d", repo, number, id)
+	ctx, cancel := context.WithTimeout(sendAnyway(context.Background()), 2*cleanupWaitMax+callTimeout)
+	defer cancel()
+	del := func() error { return c.rest.DoWithContext(ctx, http.MethodDelete, path, nil, nil) }
+	err := del()
+	var he *api.HTTPError
+	if errors.As(err, &he) && (he.StatusCode == http.StatusForbidden || he.StatusCode == http.StatusTooManyRequests) {
+		wait := cleanupWaitMax
+		if ra := parseRetryAfter(he.Headers.Get("Retry-After"), c.clock()); ra > 0 {
+			wait = min(ra, cleanupWaitMax)
+		}
+		if err = c.pauseFor(ctx, wait); err == nil {
+			err = del()
+		}
+	}
+	if errors.As(err, &he) && he.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		c.logf("%s#%d: the pending review %d a failed post left couldn't be deleted (%v): delete it by hand on the PR's page, "+
+			"or every later review of the PR there fails", repo, number, id, err)
+	}
+	return err
+}
+
+// clock, pauseFor and logf are the limiter's, so tests can drive them; a client without one uses the real ones.
+func (c *Client) clock() time.Time {
+	if c.rl != nil {
+		return c.rl.now()
+	}
+	return time.Now()
+}
+
+func (c *Client) pauseFor(ctx context.Context, d time.Duration) error {
+	if c.rl != nil {
+		return c.rl.sleep(ctx, d)
+	}
+	return sleepCtx(ctx, d)
+}
+
+func (c *Client) logf(format string, args ...any) {
+	if c.rl != nil {
+		c.rl.logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
 // Reply is a comment posted as a reply in an existing review thread.
 type Reply struct {
 	ThreadID string
@@ -652,10 +711,17 @@ type Reply struct {
 // notification. The REST API can't reply within a review, so it starts a pending review with the new comments, adds
 // the replies to it through GraphQL, and submits it; a pending review left by a failure is deleted. Threads to reopen
 // are unresolved after the review is posted; failing that is reported with the review's URL, which is then posted.
+//
+// A pending review left on GitHub fails every later review of the PR there (GitHub allows one per user, and an App's
+// can't be deleted by hand), so the post doesn't start while GitHub has refused calls of this identity (a count used
+// up, or a secondary limit), and the clean-up of one that fails midway is always sent (see discardPending).
 func (c *Client) PostReviewWithReplies(repo string, number int, commitSHA, event, body string, comments []Comment,
 	replies []Reply) (string, error) {
 	if len(replies) == 0 {
 		return c.PostReview(repo, number, commitSHA, event, body, comments)
+	}
+	if err := c.held(); err != nil {
+		return "", fmt.Errorf("not started, so nothing is left pending: %w", err)
 	}
 	if comments == nil {
 		comments = []Comment{}
@@ -673,7 +739,9 @@ func (c *Client) PostReviewWithReplies(repo string, number int, commitSHA, event
 		return "", fmt.Errorf("start the review: %w", err)
 	}
 	discard := func(err error) (string, error) {
-		_ = c.rest.Delete(fmt.Sprintf("%s/%d", reviews, pending.ID), nil)
+		if derr := c.discardPending(repo, number, pending.ID); derr != nil {
+			return "", fmt.Errorf("%w; and the pending review %d it left couldn't be deleted: %v", err, pending.ID, derr)
+		}
 		return "", err
 	}
 	const reply = `mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input:

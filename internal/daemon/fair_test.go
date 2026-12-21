@@ -8,6 +8,7 @@ import (
 
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/gh/ghtest"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
@@ -116,13 +117,13 @@ func TestFairQueueManualFirst(t *testing.T) {
 // untagged reviews while the default identity waits.
 func TestFairQueueWaitsOutARateLimit(t *testing.T) {
 	d, st := fairDeps(t, "team", "ops")
-	d.Clients = map[string]*gh.Client{"team": gh.PausedClient("team-bot", time.Now().Add(time.Hour))}
+	d.Clients = map[string]*gh.Client{"team": ghtest.PausedClient("team-bot", time.Now().Add(time.Hour))}
 	queue(t, st, "team", "burst/repo", 1, 10, "auto")
 	queue(t, st, "ops", "infra/live", 2, 10, "auto")
 	if got := fmt.Sprint(claimAll(t, newFairQueue(), d)); got != "[infra/live#2]" {
 		t.Errorf("claimed %s, want only ops' review while team waits", got)
 	}
-	d.GH = gh.PausedClient("me", time.Now().Add(time.Hour))
+	d.GH = ghtest.PausedClient("me", time.Now().Add(time.Hour))
 	queue(t, st, "", "plain/repo", 3, 10, "auto")
 	if r, _ := newFairQueue().claim(d); r != nil {
 		t.Errorf("claimed %s#%d while every identity waits", r.Repo, r.Number)
