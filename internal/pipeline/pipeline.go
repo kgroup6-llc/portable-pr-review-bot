@@ -1037,8 +1037,13 @@ func ReminderText(f store.Finding, head string) string {
 	return fmt.Sprintf("%s at `%.7s`.", what, head)
 }
 
-// MatchThread finds the review thread a posted inline finding started: its first comment is owner's, carries the
-// watermark, is on the finding's path and starts with the finding's text.
+// botFooter is how every inline finding the bot posts ends (config.Footer): its watermark, then its confidence. The
+// watermark is a setting, so a comment posted before WATERMARK was changed carries an older one; the shape stays.
+var botFooter = regexp.MustCompile(`<sub>[^<>]+ · \d{1,3}%</sub>\s*$`)
+
+// MatchThread finds the review thread a posted inline finding started: its first comment is owner's, is on the
+// finding's path, starts with the finding's text and is signed by the bot, with the watermark of now or ending in the
+// bot's footer with one from before WATERMARK was changed.
 func MatchThread(f store.Finding, threads []gh.Thread, owner, watermark string) (gh.Thread, bool) {
 	if !f.Inline || f.Agent == agents.DesignAgent {
 		return gh.Thread{}, false
@@ -1050,8 +1055,8 @@ func MatchThread(f store.Finding, threads []gh.Thread, owner, watermark string) 
 			continue
 		}
 		first := t.Comments[0]
-		if first.Author == owner && strings.Contains(first.Body, watermark) && want != "" &&
-			strings.HasPrefix(words(first.Body), want) {
+		if first.Author == owner && want != "" && strings.HasPrefix(words(first.Body), want) &&
+			(strings.Contains(first.Body, watermark) || botFooter.MatchString(first.Body)) {
 			return t, true
 		}
 	}
