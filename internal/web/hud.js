@@ -2,8 +2,9 @@
 // side panel in place (the panel comes from the same address with &frag=panel), the keys move through the list
 // (↑ ↓ or j k), switch level (1–4, main page) and close the panel (Esc). In the panel, the Post buttons say what they
 // post as you tick. A page that would reload itself (every minute, or when something finishes) waits while you have
-// ticked something, and offers the reload instead. The bar's Auto-approve switch asks before it turns on. Settings ›
-// This page sets the background. Served from this origin; the CSP allows no inline script.
+// ticked something, and offers the reload instead. The bar's Auto-approve switch asks before it turns on. ⌘↵ (Ctrl+↵
+// off a Mac) presses the main action of the side panel or the review page. Settings › This page sets the background.
+// Served from this origin; the CSP allows no inline script.
 (() => {
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -37,6 +38,39 @@
     if (!confirm(f.dataset.confirm)) e.preventDefault();
   }));
 
+  // ── ⌘↵: the main action ──────────────────────────────────────────────────────────────────────────────────────────
+  // The main action is the one glowing button: the side panel's "Your move" (Post N & approve, Approve, Start review,
+  // Retry, Open on GitHub) or the review page's decision card. ⌘↵ clicks it, nothing more, so its form, the page's own
+  // confirmations and the server's checks stay the only judges. Nothing happens while you type in a text box, while
+  // the map is open over the page, on a held or repeated key, or when there is no main action (a review running has
+  // only Stop, which no key presses).
+  const mac = /^(mac|ip(ad|od|hone))/i.test(navigator.userAgentData?.platform || navigator.platform || "");
+  const shortcut = mac ? "Meta+Enter" : "Control+Enter";
+  const mainAction = () => {
+    const b = $("#sp .move .btn.primary") || $(".card.decision .btn.primary");
+    return b && !b.disabled && !b.hidden && b.offsetParent !== null ? b : null;
+  };
+  function markMain() {
+    $$("[data-main-key]").forEach((b) => { b.removeAttribute("aria-keyshortcuts"); b.removeAttribute("data-main-key"); });
+    const b = mainAction();
+    if (!b) return;
+    b.setAttribute("aria-keyshortcuts", shortcut);
+    b.setAttribute("data-main-key", "");
+    if (!b.title) b.title = (mac ? "⌘↵" : "Ctrl+↵") + " does this";
+  }
+  $$("kbd[data-mod]").forEach((k) => { k.textContent = mac ? "⌘" : "Ctrl"; });
+  const typing = (t) => t?.isContentEditable || t?.matches?.("textarea, select") ||
+    (t?.matches?.("input") && !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"].includes(t.type));
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing) return;
+    if (!(mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+    if (typing(e.target) || document.querySelector("dialog[open]")) return;
+    const b = mainAction();
+    if (!b) return;
+    e.preventDefault(); // a focused button would take the Enter too
+    if (!e.repeat) b.click();
+  });
+
   // ── The panel's Post buttons follow what you tick ────────────────────────────────────────────────────────────────
   const syncMove = (form) => {
     const boxes = $$('input[type=checkbox][name^="f_"]', form);
@@ -53,6 +87,7 @@
     pa.classList.toggle("primary", n > 0);
     a.classList.toggle("primary", n === 0);
     a.classList.toggle("ghost", n > 0);
+    markMain();
   };
   document.addEventListener("change", (e) => {
     const form = e.target.closest("form[data-move]");
@@ -109,6 +144,7 @@
       mark(id);
       history.replaceState(null, "", u);
       $$("form[data-move]", panel).forEach(syncMove);
+      markMain();
       panel.scrollTop = 0;
       if (focus) $(".sp-title", panel)?.setAttribute("tabindex", "-1"), $(".sp-title", panel)?.focus({ preventScroll: true });
       const row = rows().find((r) => idOf(r) === String(id));
@@ -177,6 +213,8 @@
       }
     }
   });
+
+  markMain();
 
   // ── Settings › This page › Background: kept in this browser only ────────────────────────────────────────────────
   const choice = $("[data-bg-choice]");

@@ -189,6 +189,7 @@ type server struct {
 	listen   string        // the address the page was started on; a new ADDR takes a restart
 	saving   sync.Mutex    // one Settings save at a time, so two tabs can't interleave their writes
 	fill     *fileFill     // reads older reviews' changed files for the Map (nil: never)
+	lvl      levelCache    // DIFFCON's live level, read at most every levelTTL
 }
 
 // cfg is the settings as they are now: the Settings page changes them while the page runs.
@@ -318,6 +319,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 		// which the origin check above (rightly) refuses. Links out to GitHub still get no referrer.
 		h.Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
+		if r.Method != http.MethodGet {
+			s.lvl.forget() // a decision, a retry or a setting can change the level: the page it redirects to reads it anew
+		}
 	})
 }
 

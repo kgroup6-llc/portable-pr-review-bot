@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/badam1/personal-review-bot/internal/config"
@@ -35,6 +36,10 @@ type headerView struct {
 	Usage                       *usageView
 	Version                     versionView
 	Token                       string
+	// Level is DIFFCON's live level, the number beside its name: the narrowest level of the pyramid that holds
+	// anything (1 needs you, 2 stuck, 3 in progress, 4 all quiet), or 0 when it can't be read.
+	Level     int
+	LevelText string
 }
 
 // usageView is how full the plan's 5-hour and weekly limits are, in percent, and whether usage credits go on past them.
@@ -95,7 +100,64 @@ func (s *server) headerView() *headerView {
 		h.Usage = &usageView{FiveHour: int(five*100 + .5), Week: int(week*100 + .5), Credits: u.Credits}
 	}
 	h.Version = s.versionView()
+	h.Level = s.liveLevel()
+	h.LevelText = levelTexts[h.Level]
 	return h
+}
+
+// levelTTL is how long the live level is kept: every page reads it, and the counts behind it change at most every few
+// seconds. A post (a decision, a retry, a setting) forgets it at once.
+const levelTTL = 3 * time.Second
+
+var levelTexts = map[int]string{0: "level unknown", 1: "something needs you", 2: "something is stuck",
+	3: "reviews are running", 4: "all quiet"}
+
+type levelCache struct {
+	mu sync.Mutex
+	at time.Time
+	n  int
+}
+
+func (c *levelCache) forget() {
+	c.mu.Lock()
+	c.at = time.Time{}
+	c.mu.Unlock()
+}
+
+// liveLevel is the narrowest level of the pyramid that holds anything, from the same lists the pyramid reads: Needs
+// you (awaiting you), Stuck (held, or failed within the retry window), In progress (queued or running), else all quiet.
+// It asks no more of the database than it must, and nothing of GitHub. On an error it says it doesn't know (0) rather
+// than claim all is quiet.
+func (s *server) liveLevel() int {
+	s.lvl.mu.Lock()
+	defer s.lvl.mu.Unlock()
+	if !s.lvl.at.IsZero() && time.Since(s.lvl.at) < levelTTL {
+		return s.lvl.n
+	}
+	n := func() int {
+		st := s.d.Store
+		if w, err := st.AwaitingYou(); err != nil {
+			return 0
+		} else if len(w) > 0 {
+			return 1
+		}
+		held, err1 := st.HeldReviews()
+		failed, err2 := st.Failures(time.Now().Add(-retryWindow))
+		if err1 != nil || err2 != nil {
+			return 0
+		}
+		if len(held)+len(failed) > 0 {
+			return 2
+		}
+		if active, err := st.Active(); err != nil {
+			return 0
+		} else if len(active) > 0 {
+			return 3
+		}
+		return 4
+	}()
+	s.lvl.at, s.lvl.n = time.Now(), n
+	return n
 }
 
 func (s *server) versionView() versionView {
