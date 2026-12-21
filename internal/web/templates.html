@@ -1608,7 +1608,7 @@
     {{with index .F "WATERMARK"}}<div class="srow" data-row data-label="Signature">
       <div class="what"><span class="slabel"><label for="s-WATERMARK">Signature</label>{{template "changed" .}}</span>
         <p class="desc">Ends every comment the bot posts, followed by its certainty, so readers know a bot wrote it. The bot
-          finds its earlier comments by it, so after a change it no longer follows up on the ones signed the old way.</p></div>
+          also finds its earlier comments by how they end, so after a change it still follows up on the ones signed the old way.</p></div>
       <div class="ctl">{{template "text" .}}
         <div class="sig" aria-label="How a comment ends"><span class="k">How a comment ends</span>
           <span>The key expires after 24h, so a retry the next day captures again.</span>

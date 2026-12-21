@@ -236,6 +236,27 @@ func TestMatchThread(t *testing.T) {
 	}
 }
 
+// A comment the bot posted before WATERMARK was changed carries an older watermark, and is still the bot's: it ends in
+// the bot's footer. Only that footer counts: not a reminder's or a design note's, nor one with words after it, nor
+// anyone else's comment.
+func TestMatchThreadOlderWatermark(t *testing.T) {
+	f := store.Finding{Agent: "logic", Path: "a.go", Line: 7, Inline: true, Comment: "The retry loop swallows the error."}
+	const text = "The retry loop swallows the error.\n\n"
+	threads := []gh.Thread{
+		{ID: "someone-else", Path: "a.go", Comments: []gh.ThreadComment{{Author: "dev", Body: text + "<sub>🤖old-bot · 95%</sub>"}}},
+		{ID: "reminder", Path: "a.go", Comments: []gh.ThreadComment{{Author: "octocat", Body: text + "<sub>🤖old-bot · reminder</sub>"}}},
+		{ID: "design", Path: "a.go", Comments: []gh.ThreadComment{{Author: "octocat", Body: text + "<sub>🤖old-bot · design</sub>"}}},
+		{ID: "words-after", Path: "a.go", Comments: []gh.ThreadComment{{Author: "octocat", Body: text + "<sub>🤖old-bot · 95%</sub> and more"}}},
+		{ID: "older", Path: "a.go", Comments: []gh.ThreadComment{{Author: "octocat", Body: text + "<sub>🤖old-bot · 95%</sub>\n"}}},
+	}
+	if got, ok := MatchThread(f, threads, "octocat", "🤖 acme-bot"); !ok || got.ID != "older" {
+		t.Fatalf("matched %q, %v; want the bot's comment with an older watermark", got.ID, ok)
+	}
+	if got, ok := MatchThread(f, threads[:4], "octocat", "🤖 acme-bot"); ok {
+		t.Errorf("matched %q: none of these is the bot's finding", got.ID)
+	}
+}
+
 func TestReminderText(t *testing.T) {
 	cases := []struct {
 		f    store.Finding
