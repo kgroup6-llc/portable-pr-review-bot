@@ -108,7 +108,13 @@ high-severity findings without asking takes a confirmation, and a reviewer or pr
 The settings live in `~/.config/personal-review-bot/config.env` (`$XDG_CONFIG_HOME` is respected), as `NAME=value`
 lines. The page rewrites only the lines you change and keeps your comments. A `PERSONAL_REVIEW_BOT_<NAME>` environment
 variable wins over the file, and the page shows that setting locked. After editing the file by hand, run
-`./install.sh` to restart.
+`personal-review-bot config check`, then `./install.sh` to restart.
+
+The bot checks the whole configuration when it starts, and the page checks it before it saves: a setting it doesn't
+know (with the closest one it does), a line that isn't `NAME=value`, a setting given twice, a number out of range, a
+switch that isn't `1` or `0`, an org or pattern it can't use, a list split on `;` or `|`, two channels that clash. Each
+problem names the file, the line, the setting and what to write instead, and the bot won't start (or the page save)
+until it's fixed. A setting an older version used is only noted in the log.
 
 | Name | Default and meaning |
 |---|---|
@@ -137,6 +143,27 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `MAP_DB` | empty: `map.db` in the state folder; a full path elsewhere, never inside a git repository |
 | `STATE_DIR` | `~/.local/state/personal-review-bot`: the database |
 | `CACHE_DIR` | `~/.cache/personal-review-bot`: repo clones |
+
+`ORG` and `AUTO_POST` take their items separated by commas, spaces or both, in `config.env` and in a channel file
+alike. `STATE_DIR` and `CACHE_DIR` must be absolute paths: `~` isn't expanded there.
+
+### Channels
+
+To split the work (other orgs, another Claude or GitHub identity), add one file per channel under `channels/` beside
+`config.env`: `channels/<name>.env`, named with letters, digits, dots, dashes and underscores. A bare `.env` there is
+taken for some other tool's file and skipped. A channel file sets only these, and takes the rest from `config.env`:
+
+| Name | Meaning |
+|---|---|
+| `ORG` | the orgs this channel owns; two channels can't own the same org unless one narrows itself with `REPOS_ALLOW` |
+| `REPOS_ALLOW`, `REPOS_DENY` | regular expressions matched against `owner/name`, separated by commas, so a pattern can't hold a comma: write `x{1,3}` as `(x\|xx\|xxx)` |
+| `THRESHOLD`, `AUTO_POST` | as in `config.env`, for this channel's reviews |
+| `CLAUDE_CONFIG_DIR`, `CLAUDE_OAUTH_TOKEN_ENV`, `ANTHROPIC_API_KEY_ENV` | at most one: the Claude login's directory (absolute, existing), or the name of the environment variable that holds its token or key |
+| `GITHUB_TOKEN_ENV`, `GITHUB_APP` | at most one: the name of the environment variable that holds a GitHub token, or a GitHub App installation id (the App itself is `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE` in `config.env`) |
+| `NOTIFY` | where its reviews are announced |
+
+`CHANNELS` in `config.env` (or `--channels`) picks which of them this instance runs, by name patterns, `!` to leave
+one out; a pattern that matches no channel stops the start rather than run the wrong set.
 
 ## The Map
 

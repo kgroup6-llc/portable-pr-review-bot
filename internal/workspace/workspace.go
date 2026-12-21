@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/badam1/personal-review-bot/internal/redact"
 )
 
 type Workspace struct {
@@ -215,7 +217,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) 
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
 		}
-		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(redact.Secrets(stderr.String())))
 	}
 	return stdout.Bytes(), nil
 }

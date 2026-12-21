@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -432,6 +433,19 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	fail := func(err error) {
 		http.Error(w, "couldn't save the settings: "+err.Error(), http.StatusInternalServerError)
 	}
+	// What is about to be written is checked with the rest of config.env and the channel files, as the bot checks
+	// them when it starts: the page doesn't save a configuration the next start would refuse.
+	if len(set)+len(unset) > 0 {
+		if _, err := config.ValidateWith(dir, set, unset); err != nil {
+			p := s.settingsPage(r.Context(), saved, form)
+			p.Err = "The bot wouldn't start on the configuration this makes: " + configProblems(err)
+			if contextSent {
+				p.Context = newContext
+			}
+			s.renderSettings(w, http.StatusUnprocessableEntity, p)
+			return
+		}
+	}
 	if len(set)+len(unset) > 0 {
 		if err := config.Save(dir, set, unset); err != nil {
 			fail(err)
@@ -475,7 +489,24 @@ func (s *server) apply() {
 		s.d.Log("settings on disk not applied, still running the previous ones: %v", err)
 		return
 	}
+	if _, err := config.ValidateDir(running.ConfigDir); err != nil {
+		s.d.Log("settings on disk not applied, still running the previous ones: %v", err)
+		return
+	}
 	s.d.Live.Set(next)
+}
+
+// configProblems puts the configuration's problems on one line, for the page's message.
+func configProblems(err error) string {
+	var ps config.Problems
+	if !errors.As(err, &ps) {
+		return err.Error()
+	}
+	parts := make([]string, len(ps))
+	for i, p := range ps {
+		parts[i] = p.String()
+	}
+	return strings.Join(parts, " · ") + "."
 }
 
 // reviewerForm reads the reviewer drawer's form.

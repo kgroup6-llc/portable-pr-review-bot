@@ -135,7 +135,7 @@ func orgs(s settings) []string { return SplitOrgs(s.str("ORG", Defaults["ORG"]))
 // what it accepts and what the bot then searches cannot drift apart.
 func SplitOrgs(v string) []string {
 	var out []string
-	for _, o := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+	for _, o := range words(v) {
 		if !slices.ContainsFunc(out, func(h string) bool { return strings.EqualFold(h, o) }) {
 			out = append(out, o)
 		}
@@ -187,10 +187,10 @@ func autoPost(s settings) []string {
 		}
 		return slices.Clone(severities[from:])
 	}
-	words := strings.FieldsFunc(strings.ToLower(list), func(r rune) bool { return r == ',' || r == ' ' })
+	given := words(strings.ToLower(list))
 	var out []string
 	for _, sev := range severities {
-		if slices.Contains(words, sev) {
+		if slices.Contains(given, sev) {
 			out = append(out, sev)
 		}
 	}
@@ -258,7 +258,14 @@ func (c Config) LabelsColumn() string {
 	return string(unicode.ToUpper(first)) + word[size:]
 }
 
-// list splits a comma-separated setting, leaving out empty parts.
+// words splits a setting that lists words (ORG, AUTO_POST) at commas or spaces, either or both: "low,medium",
+// "low medium" and "low, medium" are the same list, in config.env and in a channel file alike.
+func words(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+// list splits a comma-separated setting, leaving out empty parts. It is for values that may hold spaces (label
+// prefixes, repo patterns), so a comma is the only separator, and such a value can't hold one.
 func list(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

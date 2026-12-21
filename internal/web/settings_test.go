@@ -461,3 +461,45 @@ func TestAutoApproveSetting(t *testing.T) {
 		}
 	}
 }
+
+// The page doesn't save a configuration the bot would refuse at its next start: a setting it doesn't edit (here a
+// misspelt one, written by hand) is named with its line, and nothing is written. Once the line is fixed, it saves.
+func TestSaveSettingsChecksTheWholeConfig(t *testing.T) {
+	s, dir := newSettingsSite(t)
+	path := filepath.Join(dir, "config.env")
+	if err := os.WriteFile(path, []byte("# by hand\nPARALEL=4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := s.post("/settings", url.Values{"THRESHOLD": {"85"}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d", rec.Code)
+	}
+	want(t, rec.Body.String(), "Not saved.", "config.env line 2: PARALEL: is not a setting: did you mean PARALLEL?")
+	if got := fileText(t, path); got != "# by hand\nPARALEL=4\n" {
+		t.Errorf("config.env was written: %q", got)
+	}
+
+	_ = os.WriteFile(path, []byte("# by hand\nPARALLEL=4\n"), 0o600)
+	if rec := s.post("/settings", url.Values{"THRESHOLD": {"85"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("after the fix: status %d: %s", rec.Code, rec.Body)
+	}
+	if got := fileText(t, path); !strings.Contains(got, "THRESHOLD=85") {
+		t.Errorf("config.env %q", got)
+	}
+}
+
+// A configuration on disk that doesn't check out is not applied: the bot keeps running the settings it has.
+func TestApplyKeepsTheRunningSettings(t *testing.T) {
+	s, dir := newSettingsSite(t)
+	before := s.srv.cfg().Threshold
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("THRESHOLD=95\nNOT_A_SETTING=1\n"), 0o600)
+	s.srv.apply()
+	if got := s.srv.cfg().Threshold; got != before {
+		t.Errorf("threshold %d after applying a bad config.env, want the running %d", got, before)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("THRESHOLD=95\n"), 0o600)
+	s.srv.apply()
+	if got := s.srv.cfg().Threshold; got != 95 {
+		t.Errorf("threshold %d after applying a good one, want 95", got)
+	}
+}

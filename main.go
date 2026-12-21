@@ -57,6 +57,7 @@ const usage = `personal-review-bot: reviews PRs where your review is requested d
   personal-review-bot map stats             the maps the database holds
   personal-review-bot map clear [<repo>]    remove one repo's map, or every map
   personal-review-bot map example           print a made-up example map, to see the format
+  personal-review-bot config check          check config.env and the channel files as the bot does when it starts
   personal-review-bot version               the version of this build
   personal-review-bot update [--check]      install the newest release (through the daemon when it runs);
                                             --check only says whether there is one
@@ -80,7 +81,8 @@ func main() {
 	case "daemon":
 		err = withORG(cfg, func() error { return runDaemon(ctx, cfg) })
 	case "webhook":
-		err = daemon.ServeWebhook(ctx, cfg) // event-driven: routes by channel, not ORG, so it skips withORG
+		// event-driven: routes by channel, not ORG, so it skips withORG; the configuration is still checked
+		err = withValidConfig(cfg, func() error { return daemon.ServeWebhook(ctx, cfg) })
 	case "update":
 		err = updateCmd(ctx, cfg, args)
 	case "review":
@@ -93,6 +95,8 @@ func main() {
 		err = agentsCmd(cfg, args, os.Stdout)
 	case "map":
 		err = mapCmd(cfg, args, os.Stdout)
+	case "config":
+		err = configCmd(cfg, args, os.Stdout)
 	case "version", "--version":
 		fmt.Println("personal-review-bot", version.String())
 	case "help", "-h", "--help":
@@ -115,7 +119,41 @@ func withORG(cfg config.Config, run func() error) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	return withValidConfig(cfg, run)
+}
+
+// withValidConfig runs a command that acts on the configuration only once all of it checks out (see
+// config.ValidateDir): an unknown setting, a value out of range or two clashing channels stop it with every problem
+// named, rather than the bot running on a default nobody chose. Notes (a setting no longer used) only go to the log.
+func withValidConfig(cfg config.Config, run func() error) error {
+	notes, err := config.ValidateDir(cfg.ConfigDir)
+	for _, n := range notes {
+		log.Printf("config: %s", n)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nFix them in %s (or the channel files beside it); `personal-review-bot config check` checks again",
+			err, cfg.File())
+	}
 	return run()
+}
+
+// configCmd is `config check`: check the configuration as the bot will when it starts, without starting anything.
+func configCmd(cfg config.Config, args []string, w io.Writer) error {
+	if len(args) != 1 || args[0] != "check" {
+		return fmt.Errorf("usage: personal-review-bot config check")
+	}
+	notes, err := config.ValidateDir(cfg.ConfigDir)
+	for _, n := range notes {
+		fmt.Fprintln(w, "note:", n)
+	}
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s and its channels check out.\n", cfg.File())
+	return nil
 }
 
 // newReview records a PR in the store with the given status.

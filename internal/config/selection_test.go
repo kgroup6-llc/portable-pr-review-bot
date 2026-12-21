@@ -43,7 +43,8 @@ func TestSelectChannelsErrors(t *testing.T) {
 		spec string
 		want string
 	}{
-		{"nope", "matches no channel"}, // typo fails fast
+		{"nope", "matches no channel"},           // typo fails fast
+		{"!prodd", "!prodd excludes no channel"}, // so does a typo in an exclude, which would leave prod running
 		{"!company, !personal", "selects no channel"},
 		{"(", "pattern"}, // invalid regex
 	}

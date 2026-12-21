@@ -26,6 +26,7 @@ import (
 
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/redact"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -129,7 +130,7 @@ func Attested(ctx context.Context, archive, repo string) error {
 		"--signer-workflow", repo+"/.github/workflows/release.yml").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("build attestation not verified (needs gh 2.49 or later): %v: %s", err,
-			strings.TrimSpace(string(out)))
+			strings.TrimSpace(redact.Secrets(string(out))))
 	}
 	return nil
 }

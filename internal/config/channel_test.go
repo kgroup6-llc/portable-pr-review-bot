@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -50,8 +51,21 @@ func TestClaudeAuthEnv(t *testing.T) {
 	if env, err := (ClaudeAuth{}).Env(); err != nil || env != nil {
 		t.Errorf("zero value: env=%v err=%v, want nil,nil (ambient login)", env, err)
 	}
-	if env, err := (ClaudeAuth{ConfigDir: "/claude/company"}).Env(); err != nil || !slices.Equal(env, []string{"CLAUDE_CONFIG_DIR=/claude/company"}) {
+	dir := t.TempDir()
+	if env, err := (ClaudeAuth{ConfigDir: dir}).Env(); err != nil || !slices.Equal(env, []string{"CLAUDE_CONFIG_DIR=" + dir}) {
 		t.Errorf("ConfigDir: env=%v err=%v", env, err)
+	}
+	// A config dir that isn't there, isn't a directory or isn't absolute fails at once, naming the path.
+	file := filepath.Join(dir, "settings.json")
+	_ = os.WriteFile(file, []byte("{}"), 0o600)
+	for _, bad := range []string{filepath.Join(dir, "missing"), file, "relative/dir"} {
+		if _, err := (ClaudeAuth{ConfigDir: bad}).Env(); err == nil || !strings.Contains(err.Error(), bad) {
+			t.Errorf("ConfigDir %q: err=%v, want an error naming it", bad, err)
+		}
+	}
+	// Exactly one way of authenticating: two set is an error, not a silent pick.
+	if _, err := (ClaudeAuth{ConfigDir: dir, APIKeyEnv: "PRB_TEST_KEY"}).Env(); err == nil || !strings.Contains(err.Error(), "only one") {
+		t.Errorf("two credentials: err=%v, want an error", err)
 	}
 	t.Setenv("PRB_TEST_TOKEN", "tok-123")
 	if env, err := (ClaudeAuth{OAuthTokenEnv: "PRB_TEST_TOKEN"}).Env(); err != nil || !slices.Equal(env, []string{"CLAUDE_CODE_OAUTH_TOKEN=tok-123"}) {

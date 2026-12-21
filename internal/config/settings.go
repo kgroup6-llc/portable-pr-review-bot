@@ -122,7 +122,7 @@ func Check(name, value string) error {
 	case "THRESHOLD":
 		return number(1, 100)
 	case "AUTO_POST":
-		for _, w := range list(value) {
+		for _, w := range words(value) {
 			if !slices.Contains(severities, w) {
 				return fmt.Errorf("%q is not a severity (low, medium or high)", w)
 			}

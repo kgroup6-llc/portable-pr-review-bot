@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/badam1/personal-review-bot/internal/redact"
 )
 
 type Finding struct {
@@ -474,7 +476,9 @@ func claude(ctx context.Context, dir, prompt string, args ...string) (*result, *
 		if ctx.Err() != nil {
 			return nil, u, ctx.Err()
 		}
-		return nil, u, fmt.Errorf("%v: %s", runErr, clip(strings.TrimSpace(stderr.String()), 400))
+		// What claude printed may echo a credential it was given (a rejected token): masked before it is cut short
+		// and before it reaches the review's error and the log.
+		return nil, u, fmt.Errorf("%v: %s", runErr, clip(strings.TrimSpace(redact.Secrets(stderr.String())), 400))
 	}
 	return res, u, nil
 }
