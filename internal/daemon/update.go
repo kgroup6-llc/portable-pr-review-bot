@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/pipeline"
 	"github.com/badam1/personal-review-bot/internal/update"
 	"github.com/badam1/personal-review-bot/internal/version"
@@ -57,13 +58,18 @@ func (u *updater) check() (update.Release, bool, error) {
 // loop checks at start and then every checkEvery, until ctx ends, while UPDATE_CHECK is on.
 func (u *updater) loop(ctx context.Context) {
 	for {
-		if u.d.Current().Cfg.UpdateCheck { // off: only when you ask, from the version menu
-			if rel, ok, err := u.check(); err != nil {
-				u.d.Log("update check: %v", err)
-			} else if ok {
-				u.d.Log("update available: %s (running %s)", rel.Version, u.current())
+		_ = panics.Do("update check", func() error {
+			// Off: only when you ask, from the version menu. A background check is new work, so it waits while GitHub's
+			// limit is below the reserve or paused.
+			if _, paused := u.d.GH.Paused(); u.d.Current().Cfg.UpdateCheck && !paused {
+				if rel, ok, err := u.check(); err != nil {
+					u.d.Log("update check: %v", err)
+				} else if ok {
+					u.d.Log("update available: %s (running %s)", rel.Version, u.current())
+				}
 			}
-		}
+			return nil
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -102,6 +108,16 @@ func (u *updater) Start() (string, error) {
 	u.target.Store(rel.Version)
 	update.SetState(u.d.Store, "starting the update to "+rel.Version)
 	go func() {
+		// A panic while installing is a failed update, as an error is: the daemon goes on with the running binary.
+		defer func() {
+			if p := recover(); p != nil {
+				err := panics.Caught("update to "+rel.Version, p)
+				update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))
+				u.d.Log("update to %s failed: %v", rel.Version, err)
+				u.busy.Store(false)
+			}
+		}()
+
 		step := func(s string) { update.SetState(u.d.Store, s) }
 		if err := update.Install(context.Background(), u.src, u.d.Cfg.UpdateRepo, rel, u.exe, u.verify, step); err != nil {
 			update.SetState(u.d.Store, fmt.Sprintf("updating to %s failed: %v", rel.Version, err))

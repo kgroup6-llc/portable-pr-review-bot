@@ -26,6 +26,7 @@ import (
 	"github.com/badam1/personal-review-bot/internal/datarepo"
 	"github.com/badam1/personal-review-bot/internal/diffmap"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/store"
 	"github.com/badam1/personal-review-bot/internal/triage"
 	"github.com/badam1/personal-review-bot/internal/workspace"
@@ -257,6 +258,20 @@ func (d Deps) ClientFor(r *store.Review) *gh.Client {
 	return d.GH
 }
 
+// Claimable lists the channels whose queued reviews may start now, and says whether untagged (default-channel) ones
+// may: those whose GitHub identity isn't waiting out a rate limit. A review started anyway would fail at its first
+// call, so while its identity is paused it stays queued. With no limit near, it is every channel this instance runs.
+func (d Deps) Claimable() (names []string, untagged bool) {
+	_, paused := d.ClientFor(&store.Review{}).Paused()
+	untagged = !paused
+	for _, n := range d.ChannelNames() {
+		if _, paused := d.ClientFor(&store.Review{Channel: n}).Paused(); !paused {
+			names = append(names, n)
+		}
+	}
+	return names, untagged
+}
+
 // skipReview reports whether an automatic one-shot should skip because the data store already holds a record for this
 // PR at this exact head — idempotency for CI retries and duplicate webhook deliveries, which keeps a re-run from
 // posting the same review twice. An explicit human review (source "manual" / "re-request") is never skipped, and with
@@ -271,11 +286,41 @@ func (d Deps) skipReview(r *store.Review, sha string) bool {
 func Run(ctx context.Context, d Deps, id int64) error {
 	for {
 		var next int64
-		if err := run(ctx, d, id, &next); err != nil || next == 0 || ctx.Err() != nil {
+		if err := runGuarded(ctx, d, id, &next); err != nil || next == 0 || ctx.Err() != nil {
 			return err
 		}
 		id = next
 	}
+}
+
+// runGuarded is run, with a panic that got past the review's own guard (before that was set up, or while recording a
+// failure) caught here: the review is marked failed rather than left running until a restart, and the worker goes on.
+func runGuarded(ctx context.Context, d Deps, id int64, next *int64) (err error) {
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		e := panics.Caught(reviewLabel(d, id), p)
+		err = panics.Do(fmt.Sprintf("review %d: recording its panic", id), func() error {
+			_, ferr := d.Store.FailRunning(id, e.Error())
+			return ferr
+		})
+		*next = 0
+	}()
+	return run(ctx, d, id, next)
+}
+
+// reviewLabel names a review for the log by its PR, or by its id when even that can't be read.
+func reviewLabel(d Deps, id int64) (label string) {
+	label = fmt.Sprintf("review %d", id)
+	_ = panics.Do(label, func() error {
+		if r, err := d.Store.Get(id); err == nil {
+			label = fmt.Sprintf("%s#%d", r.Repo, r.Number)
+		}
+		return nil
+	})
+	return label
 }
 
 // run is one review of Run. When the review stops for new commits, next is the review of the new head.
@@ -332,7 +377,7 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			err = fail(fmt.Errorf("panic: %v", p))
+			err = fail(panics.Caught(tag, p))
 		}
 	}()
 
@@ -375,10 +420,15 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	}
 	// While it runs, watch the PR: stop and don't post if it is merged or closed, or restart on new commits.
 	if !status.Over() {
-		go watchPR(ctx, prWatch, pr.HeadSHA, func() (store.PRStatus, string, error) {
-			pr, err := ghc.GetPR(r.Repo, r.Number)
-			return PRStatus(pr), pr.HeadSHA, err
-		}, stop)
+		go func() {
+			_ = panics.Do(tag+": watching the PR", func() error {
+				watchPR(ctx, prWatch, pr.HeadSHA, func() (store.PRStatus, string, error) {
+					pr, err := ghc.GetPR(r.Repo, r.Number)
+					return PRStatus(pr), pr.HeadSHA, err
+				}, stop)
+				return nil
+			})
+		}()
 	}
 
 	// Idempotency: a stateless one-shot (ephemeral / CI / webhook) can be re-run against the same commit — a CI retry,
@@ -497,7 +547,14 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			fs, run, err := kit.Review(ctx, rev, plan.ModelFor(a), in, d.Cfg.AgentTimeout)
+			// A reviewer that panics is a reviewer that failed: the review goes on with the others, as it does when one
+			// times out, rather than taking the daemon down.
+			var fs []agents.Finding
+			var run agents.Run
+			err := panics.Do(fmt.Sprintf("%s: reviewer %s", tag, a), func() (err error) {
+				fs, run, err = kit.Review(ctx, rev, plan.ModelFor(a), in, d.Cfg.AgentTimeout)
+				return err
+			})
 			_ = d.Store.AddCost(id, run.Cost)
 			results <- result{a, fs, run, err}
 		}()
@@ -507,7 +564,12 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		about, run, err := kit.Summarize(ctx, in, min(3*time.Minute, d.Cfg.AgentTimeout))
+		var about string
+		var run agents.Run
+		err := panics.Do(tag+": summary", func() (err error) {
+			about, run, err = kit.Summarize(ctx, in, min(3*time.Minute, d.Cfg.AgentTimeout))
+			return err
+		})
 		_ = d.Store.AddCost(id, run.Cost)
 		saveRun(d, id, agents.SummaryAgent, agents.SummaryModel, 0, run, err)
 		if err != nil {
@@ -523,7 +585,10 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			concerns, designRun, designErr = kit.Design(ctx, plan.DesignModel, in, d.Cfg.AgentTimeout)
+			designErr = panics.Do(tag+": design review", func() (err error) {
+				concerns, designRun, err = kit.Design(ctx, plan.DesignModel, in, d.Cfg.AgentTimeout)
+				return err
+			})
 			_ = d.Store.AddCost(id, designRun.Cost)
 		}()
 	}
@@ -534,7 +599,10 @@ func run(ctx context.Context, d Deps, id int64, next *int64) (err error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			followups, followupRun, followupErr = kit.CheckEarlier(ctx, plan.FollowupModel, in, earlier, d.Cfg.AgentTimeout)
+			followupErr = panics.Do(tag+": earlier findings", func() (err error) {
+				followups, followupRun, err = kit.CheckEarlier(ctx, plan.FollowupModel, in, earlier, d.Cfg.AgentTimeout)
+				return err
+			})
 			_ = d.Store.AddCost(id, followupRun.Cost)
 		}()
 	}
@@ -1212,25 +1280,28 @@ func excerpt(dir, path string, line int, added map[int]bool) string {
 func AskUser(d Deps, r *store.Review) {
 	title, msg := "personal-review-bot: needs you", fmt.Sprintf("%s#%d: %s", r.Repo, r.Number, r.Title)
 	url := fmt.Sprintf("%s/r/%d", d.Cfg.WebURL(), r.ID)
-	go func() {
-		switch runtime.GOOS {
-		case "darwin":
-			if tn, err := exec.LookPath("terminal-notifier"); err == nil {
-				err := exec.Command(tn, "-title", title, "-message", msg, "-open", url,
-					"-group", fmt.Sprintf("personal-review-bot-%d", r.ID)).Run()
-				if err == nil {
-					return
-				}
-				d.Log("terminal-notifier failed (are its notifications allowed?), sending a plain one: %v", err)
+	go func() { _ = panics.Do("notification", func() error { notify(d, r, title, msg, url); return nil }) }()
+}
+
+// notify sends AskUser's notification.
+func notify(d Deps, r *store.Review, title, msg, url string) {
+	switch runtime.GOOS {
+	case "darwin":
+		if tn, err := exec.LookPath("terminal-notifier"); err == nil {
+			err := exec.Command(tn, "-title", title, "-message", msg, "-open", url,
+				"-group", fmt.Sprintf("personal-review-bot-%d", r.ID)).Run()
+			if err == nil {
+				return
 			}
-			_ = exec.Command("osascript", "-e", fmt.Sprintf(`display notification "%s" with title "%s"`,
-				strings.NewReplacer(`"`, "'", `\`, "").Replace(msg), title)).Run()
-		case "linux":
-			if ns, err := exec.LookPath("notify-send"); err == nil {
-				_ = exec.Command(ns, "--app-name=personal-review-bot", title, msg+"\n"+url).Run()
-			}
+			d.Log("terminal-notifier failed (are its notifications allowed?), sending a plain one: %v", err)
 		}
-	}()
+		_ = exec.Command("osascript", "-e", fmt.Sprintf(`display notification "%s" with title "%s"`,
+			strings.NewReplacer(`"`, "'", `\`, "").Replace(msg), title)).Run()
+	case "linux":
+		if ns, err := exec.LookPath("notify-send"); err == nil {
+			_ = exec.Command(ns, "--app-name=personal-review-bot", title, msg+"\n"+url).Run()
+		}
+	}
 }
 
 // landing is where a PR's changed files land on the repo's infrastructure map, for the reviewers: "" unless the Map
