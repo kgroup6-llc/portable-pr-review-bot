@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/badam1/personal-review-bot/internal/redact"
 )
 
 // Record is one review's durable outcome. It carries only labels and numbers, so nothing sensitive is committed; the
@@ -54,7 +56,7 @@ type Store struct {
 func Open(dir string) (*Store, error) {
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("data repo %q is not a git working tree: %v: %s", dir, err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("data repo %q is not a git working tree: %v: %s", dir, err, strings.TrimSpace(redact.Secrets(string(out))))
 	}
 	return &Store{dir: dir}, nil
 }
@@ -131,7 +133,7 @@ func (s *Store) git(args ...string) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(redact.Secrets(stderr.String())))
 	}
 	return nil
 }

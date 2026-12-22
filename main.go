@@ -57,6 +57,9 @@ const usage = `personal-review-bot: reviews PRs where your review is requested d
   personal-review-bot map stats             the maps the database holds
   personal-review-bot map clear [<repo>]    remove one repo's map, or every map
   personal-review-bot map example           print a made-up example map, to see the format
+  personal-review-bot config check [--service]
+                                            check config.env and the channel files as the bot does when it starts;
+                                            --service checks this environment as the bot's own
   personal-review-bot version               the version of this build
   personal-review-bot update [--check]      install the newest release (through the daemon when it runs);
                                             --check only says whether there is one
@@ -78,21 +81,24 @@ func main() {
 	case "status":
 		err = tui.PrintStatus(cfg, os.Stdout)
 	case "daemon":
-		err = withORG(cfg, func() error { return runDaemon(ctx, cfg) })
+		err = runDaemon(ctx, cfg) // a configuration with problems runs the page in safe mode, to fix it there
 	case "webhook":
-		err = daemon.ServeWebhook(ctx, cfg) // event-driven: routes by channel, not ORG, so it skips withORG
+		// event-driven: it routes by channel, not ORG; the configuration is checked all the same
+		err = withValidConfig(cfg, func() error { return daemon.ServeWebhook(ctx, cfg) })
 	case "update":
 		err = updateCmd(ctx, cfg, args)
 	case "review":
-		err = withORG(cfg, func() error { return review(ctx, cfg, args) })
+		err = withValidConfig(cfg, func() error { return review(ctx, cfg, args) })
 	case "queue":
-		err = withORG(cfg, func() error { return queue(cfg, args) })
+		err = withValidConfig(cfg, func() error { return queue(cfg, args) })
 	case "page":
-		err = withORG(cfg, func() error { return page(ctx, cfg) })
+		err = withValidConfig(cfg, func() error { return page(ctx, cfg) })
 	case "agents":
 		err = agentsCmd(cfg, args, os.Stdout)
 	case "map":
 		err = mapCmd(cfg, args, os.Stdout)
+	case "config":
+		err = configCmd(cfg, args, os.Stdout)
 	case "version", "--version":
 		fmt.Println("personal-review-bot", version.String())
 	case "help", "-h", "--help":
@@ -107,15 +113,46 @@ func main() {
 	}
 }
 
-// withORG runs a command that searches GitHub only when ORG can be used. ORG decides whose PRs are reviewed, so a
-// value that is not an organisation name has to stop these; it must not stop the rest. `version` and `help` are how
-// you find the setting, `update` is how you'd ship a fix for it, and a daemon that exits before it reads its command
-// is a restart loop under launchd's KeepAlive, which retries it forever.
-func withORG(cfg config.Config, run func() error) error {
-	if err := cfg.Validate(); err != nil {
-		return err
+// withValidConfig runs a command only once the configuration has no problem (see config.ValidateDir), and lists every
+// problem at once when it has: an unknown setting, an org that isn't one, two clashing channels. Notes (a value outside
+// the Settings page's range, a setting no longer used) only go to the log. The daemon doesn't go through here: on a
+// configuration with problems it serves the page in safe mode, to fix them there.
+func withValidConfig(cfg config.Config, run func() error) error {
+	notes, err := config.ValidateDir(cfg.ConfigDir, config.Shell)
+	for _, n := range notes {
+		log.Printf("config: %s", n)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nFix them in %s (or the channel files beside it); `personal-review-bot config check` checks again",
+			err, cfg.File())
 	}
 	return run()
+}
+
+// configCmd is `config check`: check the configuration as the bot will when it starts, without starting anything.
+// Run from a shell, an unset variable a channel names is only noted (the service may set it); --service, as the
+// daemon's update pre-flight runs it, checks with this environment as the bot's own.
+func configCmd(cfg config.Config, args []string, w io.Writer) error {
+	scope := config.Shell
+	switch {
+	case len(args) == 1 && args[0] == "check":
+	case len(args) == 2 && args[0] == "check" && args[1] == "--service":
+		scope = config.Service
+	default:
+		return fmt.Errorf("usage: personal-review-bot config check [--service]")
+	}
+	notes, err := config.ValidateDir(cfg.ConfigDir, scope)
+	for _, n := range notes {
+		fmt.Fprintln(w, "note:", n)
+	}
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s and its channels check out.\n", cfg.File())
+	return nil
 }
 
 // newReview records a PR in the store with the given status.
@@ -355,6 +392,8 @@ func updateCmd(ctx context.Context, cfg config.Config, args []string) error {
 	case err == nil:
 		fmt.Println(msg)
 		return followUpdate(ctx, st, rel)
+	case errors.Is(err, update.ErrSafeMode):
+		fmt.Println("the daemon is in safe mode, so it can't install; installing here, and it starts the new version within seconds")
 	case !errors.Is(err, update.ErrNoDaemon):
 		return err
 	}
@@ -362,9 +401,9 @@ func updateCmd(ctx context.Context, cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("no daemon running: installing %s in %s\n", rel.Version, exe)
+	fmt.Printf("installing %s in %s\n", rel.Version, exe)
 	step := func(s string) { fmt.Println("  " + s) }
-	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, step); err != nil {
+	if err := update.Install(ctx, client, cfg.UpdateRepo, rel, exe, update.Attested, update.ConfigCheck(cfg.ConfigDir, false), step); err != nil {
 		return err
 	}
 	fmt.Printf("✓ updated to %s (%s)\n", rel.Version, rel.URL)

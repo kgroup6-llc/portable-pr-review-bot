@@ -108,7 +108,30 @@ high-severity findings without asking takes a confirmation, and a reviewer or pr
 The settings live in `~/.config/personal-review-bot/config.env` (`$XDG_CONFIG_HOME` is respected), as `NAME=value`
 lines. The page rewrites only the lines you change and keeps your comments. A `PERSONAL_REVIEW_BOT_<NAME>` environment
 variable wins over the file, and the page shows that setting locked. After editing the file by hand, run
-`./install.sh` to restart.
+`personal-review-bot config check`, then `./install.sh` to restart.
+
+The bot checks the whole configuration when it starts, and the page checks it before it saves. Each finding names
+the file, the line, the setting and what to write instead:
+
+- **Problems** are what the bot can't read, or would quietly take to mean something else: a setting it doesn't know
+  (with the closest one it does), a line that isn't `NAME=value`, a comment after a value (`THRESHOLD=80 # strict` is
+  read whole; put the comment on its own line), a number that isn't one, `PARALLEL` or `AGENT_TIMEOUT_MINUTES` below 1,
+  a switch that isn't `1` or `0`, an org or a pattern it can't use, a relative path (`~` isn't expanded), a page
+  address off this computer, two channels that clash, a channel's missing login or App.
+  The daemon then starts in **safe mode**: it serves only Settings, with the problems listed at the top, and polls,
+  reviews and updates nothing until they're fixed there or by hand; then it starts as usual on its own. The other
+  commands refuse to run and list them.
+- **Notes** are values it reads and uses but the page wouldn't offer (a number out of the page's range, an address
+  on this computer other than `127.0.0.1`), a setting given twice, or one no longer used. The bot runs; the log and
+  Settings show them. Run from a shell, `config check` only notes a variable a channel names that the shell doesn't
+  have, since the service may set it; the daemon itself counts it as a problem.
+
+In safe mode, `personal-review-bot update` installs the new version itself, and the daemon starts it within seconds;
+so does a binary replaced by hand. A token pasted where a variable's name belongs is named as a problem but never
+repeated, in the log, the page or `config check`.
+
+An update checks your configuration with the new version before it installs it, and keeps the running one if the new
+version wouldn't accept it.
 
 | Name | Default and meaning |
 |---|---|
@@ -129,7 +152,7 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `AUTO_APPROVE` | `1`: approve a PR on its own, strictly when its review scores at least 80/100 (both risks rated), nothing was posted or is left for you, and every reviewer and check ran; re-checked open and unchanged right before approving. `0`: approvals always wait for you |
 | `SKIP_DRAFTS` | `1`: leave draft PRs until they're ready |
 | `MAX_AGE_DAYS` | `14`: skip PRs with no activity for this long, until there is some; `0` never skips |
-| `ADDR` | `127.0.0.1:12346`: where the page is served, on this computer only |
+| `ADDR` | `127.0.0.1:12346`: where the page is served. It must be on this computer (127.0.0.0/8, `localhost` or `[::1]`): the page has no login, so another address is a problem, and the daemon runs safe mode on the default address until it's fixed |
 | `UPDATE_CHECK` | `1`: look for new releases every hour; `0` only when you ask |
 | `UPDATE_REPO` | `badam1/personal-review-bot`: where releases come from, for a fork that publishes its own |
 | `MAP` | `0`: the Map is off; `1` adds the List \| Map switch and "Where it lands" (see [The Map](#the-map)) |
@@ -137,6 +160,30 @@ variable wins over the file, and the page shows that setting locked. After editi
 | `MAP_DB` | empty: `map.db` in the state folder; a full path elsewhere, never inside a git repository |
 | `STATE_DIR` | `~/.local/state/personal-review-bot`: the database |
 | `CACHE_DIR` | `~/.cache/personal-review-bot`: repo clones |
+
+`ORG` and `AUTO_POST` take their items separated by commas, spaces or both, in `config.env` and in a channel file
+alike. `STATE_DIR` and `CACHE_DIR` must be absolute paths: `~` isn't expanded there.
+
+### Channels
+
+To split the work (other orgs, another Claude or GitHub identity), add one file per channel under `channels/` beside
+`config.env`: `channels/<name>.env`, named with letters, digits, dots, dashes and underscores. A bare `.env` there is
+taken for some other tool's file and skipped. A channel file sets only these, and takes the rest from `config.env`:
+
+| Name | Meaning |
+|---|---|
+| `ORG` | the orgs this channel owns; two channels can't own the same org unless one narrows itself with `REPOS_ALLOW` |
+| `REPOS_ALLOW`, `REPOS_DENY` | regular expressions matched against `owner/name`, separated by commas, so a pattern can't hold a comma: write `x{1,3}` as `(x\|xx\|xxx)` |
+| `THRESHOLD`, `AUTO_POST` | as in `config.env`, for this channel's reviews |
+| `CLAUDE_CONFIG_DIR`, `CLAUDE_OAUTH_TOKEN_ENV`, `ANTHROPIC_API_KEY_ENV` | at most one: the Claude login's directory (absolute, existing), or the name of the environment variable that holds its token or key |
+| `GITHUB_TOKEN_ENV`, `GITHUB_APP` | at most one: the name of the environment variable that holds a GitHub token, or a GitHub App installation id (the App itself is `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE` in `config.env`) |
+| `NOTIFY` | where its reviews are announced |
+
+`CHANNELS` in `config.env` (or the `PERSONAL_REVIEW_BOT_CHANNELS` environment variable) picks which of them this
+instance runs, by name patterns, `!` to leave one out; a pattern that matches no channel stops the start rather than
+run the wrong set. A channel this instance doesn't run is checked only for what its file says, not for its login's
+directory, token variables or App, which are on the computer that runs it. Hidden files there (`.env`, `._x.env`,
+`.#x.env`) are skipped.
 
 ## The Map
 

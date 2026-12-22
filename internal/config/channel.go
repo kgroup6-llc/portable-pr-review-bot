@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,8 +50,14 @@ type ClaudeAuth struct {
 // unset so a misconfigured channel fails fast. The zero value returns nil — the ambient login (today's behavior). The
 // caller appends these after the inherited environment, so they take precedence over any ambient credentials.
 func (a ClaudeAuth) Env() ([]string, error) {
+	if a.set() > 1 {
+		return nil, fmt.Errorf("set only one of CLAUDE_CONFIG_DIR, CLAUDE_OAUTH_TOKEN_ENV and ANTHROPIC_API_KEY_ENV")
+	}
 	switch {
 	case a.ConfigDir != "":
+		if err := claudeDir(a.ConfigDir); err != nil {
+			return nil, fmt.Errorf("CLAUDE_CONFIG_DIR %w", err)
+		}
 		return []string{"CLAUDE_CONFIG_DIR=" + a.ConfigDir}, nil
 	case a.OAuthTokenEnv != "":
 		v, ok := os.LookupEnv(a.OAuthTokenEnv)
@@ -65,6 +73,34 @@ func (a ClaudeAuth) Env() ([]string, error) {
 		return []string{"ANTHROPIC_API_KEY=" + v}, nil
 	}
 	return nil, nil
+}
+
+// set counts the ways of authenticating that are set: at most one may be.
+func (a ClaudeAuth) set() int {
+	n := 0
+	for _, v := range []string{a.ConfigDir, a.OAuthTokenEnv, a.APIKeyEnv} {
+		if v != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// claudeDir checks a channel's CLAUDE_CONFIG_DIR: an absolute path to a directory that exists, so a typo fails at the
+// start with the path named, rather than as a Claude login prompt in the middle of a review.
+func claudeDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%q must be an absolute path", dir)
+	}
+	switch fi, err := os.Stat(dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%q doesn't exist: log in to that Claude account with CLAUDE_CONFIG_DIR set to it first", dir)
+	case err != nil:
+		return fmt.Errorf("%q can't be read: %w", dir, err)
+	case !fi.IsDir():
+		return fmt.Errorf("%q is not a directory", dir)
+	}
+	return nil
 }
 
 // GitHubAuth says how a channel acts on GitHub. The zero value means the ambient `gh` login (today's behavior).
@@ -138,6 +174,9 @@ func LoadChannels(dir string, c Config) ([]Channel, error) {
 			continue
 		}
 		name := strings.TrimSuffix(e.Name(), ".env")
+		if channelFileSkipped(e.Name()) {
+			continue // hidden: a bare .env is some tool's dotenv file; ._x.env and .#x.env are the Mac's and editors'
+		}
 		chs = append(chs, channelFrom(name, readEnvFile(filepath.Join(dir, channelsSubdir, e.Name())), c))
 	}
 	if len(chs) == 0 {
@@ -169,7 +208,7 @@ func channelFrom(name string, m settings, c Config) Channel {
 		}
 	}
 	if v, ok := m["AUTO_POST"]; ok {
-		ch.Review.AutoPost = severitiesOf(list(v))
+		ch.Review.AutoPost = severitiesOf(words(v))
 	}
 	return ch
 }

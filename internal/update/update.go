@@ -26,6 +26,7 @@ import (
 
 	"github.com/badam1/personal-review-bot/internal/config"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/redact"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -129,7 +130,7 @@ func Attested(ctx context.Context, archive, repo string) error {
 		"--signer-workflow", repo+"/.github/workflows/release.yml").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("build attestation not verified (needs gh 2.49 or later): %v: %s", err,
-			strings.TrimSpace(string(out)))
+			strings.TrimSpace(redact.Secrets(string(out))))
 	}
 	return nil
 }
@@ -137,7 +138,8 @@ func Attested(ctx context.Context, archive, repo string) error {
 // Install downloads rel's archive, checks its checksum and attestation, and puts its binary in place of exe. The new
 // binary is written next to exe and renamed over it, so exe is either the old binary or the whole new one; a process
 // running the old one carries on until it restarts. step, if not nil, hears each step as it starts.
-func Install(ctx context.Context, src Source, repo string, rel Release, exe string, verify Verifier, step func(string)) error {
+func Install(ctx context.Context, src Source, repo string, rel Release, exe string, verify Verifier, preflight Preflight,
+	step func(string)) error {
 	if step == nil {
 		step = func(string) {}
 	}
@@ -186,11 +188,44 @@ func Install(ctx context.Context, src Source, repo string, rel Release, exe stri
 		_ = os.Remove(next)
 		return err
 	}
+	if preflight != nil {
+		step("checking the configuration with " + rel.Version)
+		if err := preflight(ctx, next); err != nil {
+			_ = os.Remove(next)
+			return err
+		}
+	}
 	if err := os.Rename(next, exe); err != nil {
 		_ = os.Remove(next)
 		return fmt.Errorf("replace %s: %w", exe, err)
 	}
 	return nil
+}
+
+// Preflight checks a downloaded binary before it replaces the running one; an error keeps the running one.
+type Preflight func(ctx context.Context, binary string) error
+
+// ConfigCheck is the Preflight that runs the new binary's `config check` on the configuration in configDir, so an
+// update whose rules this configuration breaks isn't installed: the daemon would start into safe mode, and the other
+// commands would refuse to run. What it found goes into the error, for the page and the log. service is whether the
+// daemon runs it, with the environment the bot runs with (`config check --service`), or a shell.
+func ConfigCheck(configDir string, service bool) Preflight {
+	return func(ctx context.Context, binary string) error {
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		args := []string{"config", "check"}
+		if service {
+			args = append(args, "--service")
+		}
+		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Env = append(os.Environ(), "PERSONAL_REVIEW_BOT_CONFIG_DIR="+configDir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("not installed: the new version doesn't accept this configuration (%v); fix it, then update again:\n%s",
+				err, strings.TrimSpace(redact.Secrets(string(out))))
+		}
+		return nil
+	}
 }
 
 // checksum finds name's sha256 in a sha256sum listing ("<hex>  ./name" or "<hex> *name").
@@ -426,6 +461,13 @@ func cmpInt(a, b int) int {
 // ErrNoDaemon means the daemon's page didn't answer, so there is no running daemon to update.
 var ErrNoDaemon = errors.New("the daemon isn't running")
 
+// ErrSafeMode is Request's answer when the daemon runs in safe mode (its configuration has problems): it doesn't
+// install updates, so the command installs itself, and safe mode starts the new binary once it sees it.
+var ErrSafeMode = errors.New("the daemon is in safe mode")
+
+// SafeModeHeader marks safe mode's answer to a request it doesn't serve.
+const SafeModeHeader = "X-Diffcon-Safe-Mode"
+
 // Request asks the running daemon to install the newest release, as the page's button does, and returns what it
 // said. ErrNoDaemon means nothing answered at cfg's address.
 func Request(cfg config.Config, st *store.Store) (string, error) {
@@ -440,6 +482,9 @@ func Request(cfg config.Config, st *store.Store) (string, error) {
 		return "", fmt.Errorf("%w: %v", ErrNoDaemon, err)
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get(SafeModeHeader) != "" {
+		return "", ErrSafeMode
+	}
 	if loc, err := resp.Location(); err == nil {
 		if msg := loc.Query().Get("msg"); msg != "" {
 			return msg, nil

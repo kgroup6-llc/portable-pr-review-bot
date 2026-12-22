@@ -461,3 +461,52 @@ func TestAutoApproveSetting(t *testing.T) {
 		}
 	}
 }
+
+// The page doesn't save what would add a problem the bot can't run with (here, an ORG that makes two channels own
+// one org), and names it. A problem already on disk, written by hand, doesn't stop a save of something else: the page
+// lists it, and its notes, above the settings.
+func TestSaveSettingsChecksTheWholeConfig(t *testing.T) {
+	s, dir := newSettingsSite(t)
+	path := filepath.Join(dir, "config.env")
+	_ = os.MkdirAll(filepath.Join(dir, "channels"), 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "channels", "team.env"), []byte("ORG=acme\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "channels", "other.env"), []byte("NOTIFY=x\n"), 0o600)
+	rec := s.post("/settings", url.Values{"ORG": {"acme"}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d", rec.Code)
+	}
+	want(t, rec.Body.String(), "Not saved.", "wouldn&#39;t run on the configuration this makes", `both own org &#34;acme&#34;`)
+	if _, err := os.Stat(path); err == nil {
+		t.Errorf("config.env was written: %q", fileText(t, path))
+	}
+	_ = os.RemoveAll(filepath.Join(dir, "channels"))
+
+	if err := os.WriteFile(path, []byte("# by hand\nPARALEL=4\nPOLL_SECONDS=15\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := s.post("/settings", url.Values{"THRESHOLD": {"85"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("a save beside a problem already there: status %d: %s", rec.Code, rec.Body)
+	}
+	if got := fileText(t, path); !strings.Contains(got, "THRESHOLD=85") || !strings.Contains(got, "PARALEL=4") {
+		t.Errorf("config.env %q", got)
+	}
+	_, page := s.get("/settings")
+	want(t, page, "The configuration on disk has problems.", "config.env line 2: PARALEL: is not a setting: did you mean PARALLEL?",
+		"Worth tidying in the configuration.", "config.env line 3: POLL_SECONDS: is used as it is")
+}
+
+// A configuration on disk that doesn't check out is not applied: the bot keeps running the settings it has.
+func TestApplyKeepsTheRunningSettings(t *testing.T) {
+	s, dir := newSettingsSite(t)
+	before := s.srv.cfg().Threshold
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("THRESHOLD=95\nNOT_A_SETTING=1\n"), 0o600)
+	s.srv.apply()
+	if got := s.srv.cfg().Threshold; got != before {
+		t.Errorf("threshold %d after applying a bad config.env, want the running %d", got, before)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "config.env"), []byte("THRESHOLD=95\n"), 0o600)
+	s.srv.apply()
+	if got := s.srv.cfg().Threshold; got != 95 {
+		t.Errorf("threshold %d after applying a good one, want 95", got)
+	}
+}

@@ -40,6 +40,7 @@ type headerView struct {
 	// anything (1 needs you, 2 stuck, 3 in progress, 4 all quiet), or 0 when it can't be read.
 	Level     int
 	LevelText string
+	Safe      bool // the daemon is in safe mode: nothing runs, whatever the level would say
 }
 
 // usageView is how full the plan's 5-hour and weekly limits are, in percent, and whether usage credits go on past them.
@@ -100,6 +101,10 @@ func (s *server) headerView() *headerView {
 		h.Usage = &usageView{FiveHour: int(five*100 + .5), Week: int(week*100 + .5), Credits: u.Credits}
 	}
 	h.Version = s.versionView()
+	if s.safe != nil {
+		h.Safe, h.LevelText = true, "safe mode: the bot is not running"
+		return h
+	}
 	h.Level = s.liveLevel()
 	h.LevelText = levelTexts[h.Level]
 	return h

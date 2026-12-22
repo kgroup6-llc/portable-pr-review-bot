@@ -4,7 +4,9 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -135,7 +137,7 @@ func orgs(s settings) []string { return SplitOrgs(s.str("ORG", Defaults["ORG"]))
 // what it accepts and what the bot then searches cannot drift apart.
 func SplitOrgs(v string) []string {
 	var out []string
-	for _, o := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+	for _, o := range words(v) {
 		if !slices.ContainsFunc(out, func(h string) bool { return strings.EqualFold(h, o) }) {
 			out = append(out, o)
 		}
@@ -187,10 +189,10 @@ func autoPost(s settings) []string {
 		}
 		return slices.Clone(severities[from:])
 	}
-	words := strings.FieldsFunc(strings.ToLower(list), func(r rune) bool { return r == ',' || r == ' ' })
+	given := words(strings.ToLower(list))
 	var out []string
 	for _, sev := range severities {
-		if slices.Contains(words, sev) {
+		if slices.Contains(given, sev) {
 			out = append(out, sev)
 		}
 	}
@@ -258,7 +260,14 @@ func (c Config) LabelsColumn() string {
 	return string(unicode.ToUpper(first)) + word[size:]
 }
 
-// list splits a comma-separated setting, leaving out empty parts.
+// words splits a setting that lists words (ORG, AUTO_POST) at commas or spaces, either or both: "low,medium",
+// "low medium" and "low, medium" are the same list, in config.env and in a channel file alike.
+func words(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+// list splits a comma-separated setting, leaving out empty parts. It is for values that may hold spaces (label
+// prefixes, repo patterns), so a comma is the only separator, and such a value can't hold one.
 func list(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {
@@ -290,13 +299,41 @@ func (c Config) ReminderFooter() string {
 
 // WebURL is the address to open in the browser (localhost rather than 127.0.0.1, same server).
 func (c Config) WebURL() string {
-	return "http://" + strings.Replace(c.WebAddr, "127.0.0.1", "localhost", 1)
+	if host, port, err := net.SplitHostPort(c.WebAddr); err == nil && host == "127.0.0.1" {
+		return "http://localhost:" + port
+	}
+	return "http://" + c.WebAddr
 }
 
-// AllowedHosts are the Host headers the web server accepts (guards against DNS rebinding).
+// AllowedHosts are the Host headers the web server accepts (guards against DNS rebinding): the address it listens on,
+// as a browser writes it ([::1]:9000 for IPv6), and the usual names of this computer with its port.
 func (c Config) AllowedHosts() []string {
-	_, port, _ := strings.Cut(c.WebAddr, ":")
-	return []string{"127.0.0.1:" + port, "localhost:" + port}
+	host, port, err := net.SplitHostPort(c.WebAddr)
+	if err != nil {
+		return nil
+	}
+	hosts := []string{net.JoinHostPort(host, port)}
+	for _, h := range []string{"127.0.0.1", "localhost", "::1"} {
+		if hp := net.JoinHostPort(h, port); !slices.Contains(hosts, hp) {
+			hosts = append(hosts, hp)
+		}
+	}
+	return hosts
+}
+
+// LoopbackAddr says what is wrong with addr as the page's address (nil: nothing): it must be host:port on this
+// computer only, 127.0.0.0/8, ::1 or localhost. The page has no login, so any other address (0.0.0.0, a LAN address, a
+// name) would serve it to the network.
+func LoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+		return errors.New("must be host:port on this computer, e.g. 127.0.0.1:12346")
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("must be on this computer only (127.0.0.1, localhost or [::1]): the page has no login, " +
+			"so another address would serve it to the network")
+	}
+	return nil
 }
 
 // settings are the values read from config.env, by name without the PERSONAL_REVIEW_BOT_ prefix.
@@ -339,8 +376,12 @@ func readEnvFile(path string) settings {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	for n := 1; sc.Scan(); n++ {
+		text := sc.Text()
+		if n == 1 {
+			text = strings.TrimPrefix(text, bom) // some editors start a file with a byte-order mark
+		}
+		line := strings.TrimSpace(text)
 		key, value, ok := strings.Cut(line, "=")
 		if !ok || strings.HasPrefix(line, "#") {
 			continue
