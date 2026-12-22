@@ -86,6 +86,9 @@ func parseKey(pemKey []byte) (*rsa.PrivateKey, error) {
 
 // jwt is a short-lived RS256 app token. GitHub accepts it for at most 10 minutes, so it expires at 9 and backdates iat
 // a minute for clock skew. It authenticates only the app-level calls (mint a token, read the app identity).
+// ID is the App's id (or client id), as configured.
+func (a *App) ID() string { return a.id }
+
 func (a *App) jwt() (string, error) {
 	now := a.now()
 	header := b64(`{"alg":"RS256","typ":"JWT"}`)

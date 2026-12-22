@@ -120,7 +120,7 @@ func TestUpdateStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := st.Insert(&store.Review{Repo: "o/r", Number: 1, Status: store.Queued})
-	worker(context.Background(), u.d, u, 0)
+	worker(context.Background(), u.d, u, newFairQueue(), 0)
 	if r, _ := st.Get(id); r.Status != store.Queued {
 		t.Errorf("a draining worker took a review: %s", r.Status)
 	}
@@ -189,7 +189,7 @@ func TestWorkerFollowsParallel(t *testing.T) {
 	id, _ := st.Insert(&store.Review{Repo: "o/r", Number: 1, Status: store.Queued})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	worker(ctx, u.d, u, 1)
+	worker(ctx, u.d, u, newFairQueue(), 1)
 	if r, _ := st.Get(id); r.Status != store.Queued {
 		t.Errorf("the second worker took a review with PARALLEL=1: %s", r.Status)
 	}

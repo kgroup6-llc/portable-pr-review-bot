@@ -12,6 +12,7 @@ import (
 
 	"github.com/badam1/personal-review-bot/internal/archmap"
 	"github.com/badam1/personal-review-bot/internal/gh"
+	"github.com/badam1/personal-review-bot/internal/panics"
 	"github.com/badam1/personal-review-bot/internal/store"
 )
 
@@ -55,6 +56,7 @@ type fileFill struct {
 	read  func(repo string, number int) ([]gh.File, error)
 	save  func(id int64, paths []string) error
 	gap   time.Duration
+	held  func() bool // GitHub's limit is below the reserve or paused: the backfill, new work, waits (nil: never)
 }
 
 const fillRetry = 10 * time.Minute
@@ -88,13 +90,23 @@ func (f *fileFill) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case r := <-f.jobs:
-			if files, err := f.read(r.Repo, r.Number); err == nil {
+			if f.held != nil && f.held() {
+				f.mu.Lock()
+				delete(f.tried, r.ID) // asked again on a later page load, once the limit allows
+				f.mu.Unlock()
+				break
+			}
+			_ = panics.Do(fmt.Sprintf("changed files of %s#%d", r.Repo, r.Number), func() error {
+				files, err := f.read(r.Repo, r.Number)
+				if err != nil {
+					return err
+				}
 				paths := make([]string, len(files))
 				for i, x := range files {
 					paths[i] = x.Path
 				}
-				_ = f.save(r.ID, paths)
-			}
+				return f.save(r.ID, paths)
+			})
 			select {
 			case <-ctx.Done():
 				return

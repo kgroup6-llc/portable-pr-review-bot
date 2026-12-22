@@ -4,13 +4,17 @@ package gh
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -21,6 +25,7 @@ type Client struct {
 	diff  *api.RESTClient
 	gql   *api.GraphQLClient
 	dl    *http.Client // release asset downloads
+	rl    *rateLimit   // GitHub's rate limits, as its answers report them (nil: not kept, in tests)
 	Login string
 }
 
@@ -95,28 +100,33 @@ func NewWithToken(token string) (*Client, error) {
 
 // NewWithAuth builds a client for an identity that authenticates each request itself — a GitHub App installation,
 // whose short-lived token auth refreshes per call by wrapping gh's transport. login is that identity's own login
-// (e.g. "<app>[bot]"), because such a client cannot call GET /user to learn it.
-func NewWithAuth(auth func(http.RoundTripper) http.RoundTripper, login string) (*Client, error) {
-	if auth == nil || login == "" {
-		return nil, fmt.Errorf("github app client needs an auth transport and a login")
+// (e.g. "<app>[bot]"), because such a client cannot call GET /user to learn it. identity names the installation
+// (the App's id and the installation's): its rate limits are kept by it, since the token renews every hour while the
+// limits stay with the installation.
+func NewWithAuth(auth func(http.RoundTripper) http.RoundTripper, login, identity string) (*Client, error) {
+	if auth == nil || login == "" || identity == "" {
+		return nil, fmt.Errorf("github app client needs an auth transport, a login and the installation it acts as")
 	}
-	return newClientWith(clientOpts{auth: auth, login: login}, transport())
+	return newClientWith(clientOpts{auth: auth, login: login, identity: identity}, transport())
 }
 
 // clientOpts selects how a client authenticates: nothing (the ambient gh login), a static token, or an auth transport
 // that signs each request (a GitHub App installation). login, when set, is used as-is instead of a GET /user lookup.
 type clientOpts struct {
-	token string                                    // static token; "" = ambient or auth-wrapped
-	auth  func(http.RoundTripper) http.RoundTripper // wraps the transport to authenticate each request; nil = none
-	login string                                    // known login; "" = learn via GET /user
+	token    string                                    // static token; "" = ambient or auth-wrapped
+	auth     func(http.RoundTripper) http.RoundTripper // wraps the transport to authenticate each request; nil = none
+	login    string                                    // known login; "" = learn via GET /user
+	identity string                                    // an App installation, which its rate limits are kept by ("": the credential)
 }
 
 // newClientWith builds the REST, diff, GraphQL and download clients over base (a seam for tests; production passes
 // transport()), then learns the login unless co.login is set.
 func newClientWith(co clientOpts, base http.RoundTripper) (*Client, error) {
-	t := base
+	rl := newRateLimit(base)
+	rl.identity = co.identity
+	var t http.RoundTripper = rl
 	if co.auth != nil {
-		t = co.auth(base) // the App's per-request token sits outside gh's retry/keepalive transport
+		t = co.auth(rl) // the App's per-request token sits outside the rate limit and gh's retry/keepalive transport
 	}
 	// opts applies our transport to every client, and — for a non-ambient identity — a pinned host so go-gh never
 	// falls back to the ambient gh config. A token is used directly; an auth transport sets the real Authorization per
@@ -159,7 +169,7 @@ func newClientWith(co clientOpts, base http.RoundTripper) (*Client, error) {
 		}
 		login = u.Login
 	}
-	return &Client{rest: rest, diff: diff, gql: gql, dl: dl, Login: login}, nil
+	return &Client{rest: rest, diff: diff, gql: gql, dl: dl, rl: rl, Login: login}, nil
 }
 
 // prURL is anchored at the start and takes owner and repo apart, so that only a github.com address parses and
@@ -183,9 +193,6 @@ func ParseURL(u string) (string, int, error) {
 	return m[1] + "/" + m[2], n, nil
 }
 
-// searchPage is how many results one GitHub search returns; RequestedFromMe says when more matched.
-const searchPage = 50
-
 // requestedQuery is the search RequestedFromMe runs. The orgs reach it from ORG, which is refused unless every
 // one of them is an organisation name — by config.Validate before a command that searches starts, and again
 // before settings edited on disk are applied — so none can add a qualifier of its own. GitHub ORs a qualifier
@@ -200,48 +207,89 @@ func requestedQuery(login string, orgs []string) string {
 }
 
 // RequestedFromMe lists open PRs where a review is requested from the logged-in user directly — not via a team.
-// With orgs set, only PRs in those orgs. It also returns how many GitHub matched in all: one search returns at
-// most searchPage of them, and the rest would never be reviewed, so the caller can say so.
+// With orgs set, only PRs in those orgs. It also returns how many GitHub matched in all: the search reads them page by
+// page, but GitHub returns no more than 1000, and any past that would never be reviewed, so the caller can say so.
 func (c *Client) RequestedFromMe(orgs []string) ([]PR, int, error) {
-	const query = `query($q: String!) { search(query: $q, type: ISSUE, first: 50) { issueCount nodes { ... on PullRequest {
+	return c.requestedFromMe(orgs, searchPages)
+}
+
+// searchPages is how many pages of 50 the request search reads: SearchMax in all.
+const searchPages = 20
+
+// SearchMax is the most a GitHub search returns, however many it matched: the request search reads up to it.
+const SearchMax = searchPages * 50
+
+// requestedFromMe reads up to pages pages of the search, following its cursor. One page is the usual case; a poll
+// across every org, or many of them, can match more, and the ones past the first page were never reviewed.
+func (c *Client) requestedFromMe(orgs []string, pages int) ([]PR, int, error) {
+	const query = `query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 50, after: $after) {
+	  issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest {
 	  url number title isDraft createdAt updatedAt headRefOid additions deletions changedFiles author { login } repository { nameWithOwner }
 	  timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent {
 	    createdAt requestedReviewer { ... on User { login } } } } } } } } }`
-	var resp struct {
+	type page struct {
 		Search struct {
 			IssueCount int `json:"issueCount"`
-			Nodes      []struct {
-				URL          string                 `json:"url"`
-				Number       int                    `json:"number"`
-				Title        string                 `json:"title"`
-				IsDraft      bool                   `json:"isDraft"`
-				CreatedAt    time.Time              `json:"createdAt"`
-				UpdatedAt    time.Time              `json:"updatedAt"`
-				HeadRefOid   string                 `json:"headRefOid"`
-				Additions    int                    `json:"additions"`
-				Deletions    int                    `json:"deletions"`
-				ChangedFiles int                    `json:"changedFiles"`
-				Author       struct{ Login string } `json:"author"`
-				Repository   struct {
-					NameWithOwner string `json:"nameWithOwner"`
-				} `json:"repository"`
-				TimelineItems struct {
-					Nodes []struct {
-						CreatedAt         time.Time              `json:"createdAt"`
-						RequestedReviewer struct{ Login string } `json:"requestedReviewer"`
-					} `json:"nodes"`
-				} `json:"timelineItems"`
-			} `json:"nodes"`
+			PageInfo   struct {
+				HasNextPage bool   `json:"hasNextPage"`
+				EndCursor   string `json:"endCursor"`
+			} `json:"pageInfo"`
+			Nodes []requestedPR `json:"nodes"`
 		} `json:"search"`
 	}
-	if err := c.gql.Do(query, map[string]interface{}{"q": requestedQuery(c.Login, orgs)}, &resp); err != nil {
-		return nil, 0, err
-	}
 	var out []PR
-	for _, n := range resp.Search.Nodes {
-		if n.Number == 0 {
+	total := 0
+	seen := map[string]bool{}
+	vars := map[string]interface{}{"q": requestedQuery(c.Login, orgs), "after": nil}
+	for range pages {
+		var resp page
+		if err := c.gql.Do(query, vars, &resp); err != nil {
+			return nil, 0, err
+		}
+		total = resp.Search.IssueCount
+		out = append(out, c.requestedPRs(resp.Search.Nodes, seen)...)
+		if !resp.Search.PageInfo.HasNextPage || resp.Search.PageInfo.EndCursor == "" {
+			break
+		}
+		vars["after"] = resp.Search.PageInfo.EndCursor
+	}
+	return out, total, nil
+}
+
+// requestedPR is one PR as the request search returns it.
+type requestedPR = struct {
+	URL          string                 `json:"url"`
+	Number       int                    `json:"number"`
+	Title        string                 `json:"title"`
+	IsDraft      bool                   `json:"isDraft"`
+	CreatedAt    time.Time              `json:"createdAt"`
+	UpdatedAt    time.Time              `json:"updatedAt"`
+	HeadRefOid   string                 `json:"headRefOid"`
+	Additions    int                    `json:"additions"`
+	Deletions    int                    `json:"deletions"`
+	ChangedFiles int                    `json:"changedFiles"`
+	Author       struct{ Login string } `json:"author"`
+	Repository   struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+	TimelineItems struct {
+		Nodes []struct {
+			CreatedAt         time.Time              `json:"createdAt"`
+			RequestedReviewer struct{ Login string } `json:"requestedReviewer"`
+		} `json:"nodes"`
+	} `json:"timelineItems"`
+}
+
+// requestedPRs turns a page of the search into PRs, leaving out what isn't a PR and any PR an earlier page had (the
+// search can shift between pages as PRs are updated).
+func (c *Client) requestedPRs(nodes []requestedPR, seen map[string]bool) []PR {
+	var out []PR
+	for _, n := range nodes {
+		key := fmt.Sprintf("%s#%d", n.Repository.NameWithOwner, n.Number)
+		if n.Number == 0 || seen[key] {
 			continue
 		}
+		seen[key] = true
 		pr := PR{Repo: n.Repository.NameWithOwner, Number: n.Number, URL: n.URL, Title: n.Title,
 			Author: n.Author.Login, HeadSHA: n.HeadRefOid, Draft: n.IsDraft, Additions: n.Additions,
 			Deletions: n.Deletions, Files: n.ChangedFiles, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
@@ -253,7 +301,7 @@ func (c *Client) RequestedFromMe(orgs []string) ([]PR, int, error) {
 		}
 		out = append(out, pr)
 	}
-	return out, resp.Search.IssueCount, nil
+	return out
 }
 
 // byTheBot reports whether a PR comment is one this bot posted. The watermark alone does not say so: it ends
@@ -601,6 +649,154 @@ func (c *Client) ReviewThreads(repo string, number int) ([]Thread, error) {
 	return out, nil
 }
 
+// cleanupWaitMax is the longest the clean-up of a failed post waits for a rate limit before its one more try.
+const cleanupWaitMax = time.Minute
+
+// discardPending deletes the pending review id that a failed post left on repo#number. It is sent whatever pause the
+// limiter knows of. Refused by a rate limit that ends within cleanupWaitMax (GitHub's Retry-After, the reset of a count
+// used up, or a secondary limit, which asks for a minute), it is sent once more after it: a DELETE that GitHub refused
+// did nothing, so sending it again is safe. Any other refusal (no permission, a reset an hour off) isn't waited for.
+// One already gone counts as done. If it still fails, the log names the PR and the review, to delete by hand. While it
+// runs it is among the clean-ups the daemon waits for before it stops or restarts (see WaitForCleanups).
+func (c *Client) discardPending(repo string, number int, id int64) error {
+	p := &pendingCleanup{repo: repo, number: number, id: id}
+	cleanups.add(p)
+	defer cleanups.done(p)
+	path := fmt.Sprintf("repos/%s/pulls/%d/reviews/%d", repo, number, id)
+	ctx, cancel := context.WithTimeout(sendAnyway(context.Background()), 2*callTimeout+cleanupWaitMax)
+	defer cancel()
+	del := func() error { return c.rest.DoWithContext(ctx, http.MethodDelete, path, nil, nil) }
+	err := del()
+	var he *api.HTTPError
+	if errors.As(err, &he) {
+		if wait, ok := c.limitEnds(he); ok {
+			if err = c.pauseFor(ctx, wait); err == nil {
+				err = del()
+			}
+		}
+	}
+	if errors.As(err, &he) && he.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		c.logf("%s#%d: the pending review %d a failed post left couldn't be deleted (%v): delete it by hand on the PR's page, "+
+			"or every later review of the PR there fails", repo, number, id, err)
+	}
+	return err
+}
+
+// limitEnds says how long until GitHub takes a call it refused with he, when the refusal is a rate limit that ends
+// within cleanupWaitMax; ok is false for any other refusal, or a limit that lasts longer.
+func (c *Client) limitEnds(he *api.HTTPError) (wait time.Duration, ok bool) {
+	if he.StatusCode != http.StatusForbidden && he.StatusCode != http.StatusTooManyRequests {
+		return 0, false
+	}
+	now := c.clock()
+	remaining, hasRemaining := headerInt(he.Headers, "X-RateLimit-Remaining")
+	resetAt, hasReset := headerInt(he.Headers, "X-RateLimit-Reset")
+	switch ra := parseRetryAfter(he.Headers.Get("Retry-After"), now); {
+	case ra > 0:
+		wait = ra
+	case hasRemaining && remaining == 0 && hasReset:
+		wait = max(time.Second, time.Unix(resetAt, 0).Sub(now))
+	case hasRemaining && remaining == 0:
+		return 0, false // used up, with no time named: not one to wait for here
+	case he.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(he.Message), "secondary rate limit"):
+		wait = secondaryFirst
+	default:
+		return 0, false // a refusal that isn't a rate limit: waiting won't change it
+	}
+	return wait, wait <= cleanupWaitMax
+}
+
+// pendingCleanup is a clean-up under way: the pending review id on repo#number.
+type pendingCleanup struct {
+	repo   string
+	number int
+	id     int64
+}
+
+// cleanupSet is the clean-ups under way in this process.
+type cleanupSet struct {
+	mu      sync.Mutex
+	m       map[*pendingCleanup]bool
+	changed chan struct{} // closed when one ends (nil: nobody waits)
+}
+
+var cleanups = &cleanupSet{m: map[*pendingCleanup]bool{}}
+
+func (s *cleanupSet) add(p *pendingCleanup) {
+	s.mu.Lock()
+	s.m[p] = true
+	s.mu.Unlock()
+}
+
+func (s *cleanupSet) done(p *pendingCleanup) {
+	s.mu.Lock()
+	delete(s.m, p)
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
+	s.mu.Unlock()
+}
+
+// WaitForCleanups returns once no clean-up of a failed post is under way in this process, or when ctx ends: then it
+// logs each one still under way, with its PR and pending review, to delete by hand, since the process is about to stop
+// without finishing it. The daemon calls it before it stops or restarts.
+func WaitForCleanups(ctx context.Context, logf func(format string, args ...any)) {
+	for {
+		cleanups.mu.Lock()
+		if len(cleanups.m) == 0 {
+			cleanups.mu.Unlock()
+			return
+		}
+		if cleanups.changed == nil {
+			cleanups.changed = make(chan struct{})
+		}
+		changed := cleanups.changed
+		cleanups.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			cleanups.mu.Lock()
+			for p := range cleanups.m {
+				logf("%s#%d: stopping before the pending review %d a failed post left was deleted: delete it by hand on "+
+					"the PR's page, or every later review of the PR there fails", p.repo, p.number, p.id)
+			}
+			cleanups.mu.Unlock()
+			return
+		}
+	}
+}
+
+// CleanupBudget is how long the daemon gives clean-ups under way before it stops: the longest wait one makes, and
+// its second try.
+const CleanupBudget = cleanupWaitMax + 15*time.Second
+
+// clock, pauseFor and logf are the limiter's, so tests can drive them; a client without one uses the real ones.
+func (c *Client) clock() time.Time {
+	if c.rl != nil {
+		return c.rl.now()
+	}
+	return time.Now()
+}
+
+func (c *Client) pauseFor(ctx context.Context, d time.Duration) error {
+	if c.rl != nil {
+		return c.rl.sleep(ctx, d)
+	}
+	return sleepCtx(ctx, d)
+}
+
+func (c *Client) logf(format string, args ...any) {
+	if c.rl != nil {
+		c.rl.logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
 // Reply is a comment posted as a reply in an existing review thread.
 type Reply struct {
 	ThreadID string
@@ -612,10 +808,22 @@ type Reply struct {
 // notification. The REST API can't reply within a review, so it starts a pending review with the new comments, adds
 // the replies to it through GraphQL, and submits it; a pending review left by a failure is deleted. Threads to reopen
 // are unresolved after the review is posted; failing that is reported with the review's URL, which is then posted.
+//
+// A pending review left on GitHub fails every later review of the PR there (GitHub allows one per user, and an App's
+// can't be deleted by hand), so the post doesn't start while GitHub has refused calls of this identity (a count used
+// up, or a secondary limit), and the clean-up of one that fails midway is always sent (see discardPending).
 func (c *Client) PostReviewWithReplies(repo string, number int, commitSHA, event, body string, comments []Comment,
 	replies []Reply) (string, error) {
 	if len(replies) == 0 {
 		return c.PostReview(repo, number, commitSHA, event, body, comments)
+	}
+	// A post of several calls doesn't start while GitHub's limit holds new work, the reserve included: with a call or
+	// two left, it could make the pending review and then be refused both the submit and the clean-up.
+	if until, paused := c.Paused(); paused {
+		if err := c.held(); err != nil {
+			return "", fmt.Errorf("not started, so nothing is left pending: %w", err)
+		}
+		return "", &RateLimitError{Kind: reserveKind, Until: until}
 	}
 	if comments == nil {
 		comments = []Comment{}
@@ -633,7 +841,9 @@ func (c *Client) PostReviewWithReplies(repo string, number int, commitSHA, event
 		return "", fmt.Errorf("start the review: %w", err)
 	}
 	discard := func(err error) (string, error) {
-		_ = c.rest.Delete(fmt.Sprintf("%s/%d", reviews, pending.ID), nil)
+		if derr := c.discardPending(repo, number, pending.ID); derr != nil {
+			return "", fmt.Errorf("%w; and the pending review %d it left couldn't be deleted: %v", err, pending.ID, derr)
+		}
 		return "", err
 	}
 	const reply = `mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input:

@@ -394,47 +394,6 @@ func TestReviewChannelRoundTrip(t *testing.T) {
 	}
 }
 
-// ClaimNext pulls only untagged (default) reviews and those owned by the channels this instance runs, never
-// another channel's — so a scoped instance can't run someone else's review under the wrong identity.
-func TestClaimNextChannelScope(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "reviews.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	mk := func(n int, channel string) {
-		if _, err := s.Insert(&Review{Repo: "o/r", Number: n, Status: Queued, Channel: channel}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mk(1, "personal") // not ours
-	mk(2, "")         // untagged: any instance may run
-	mk(3, "company")  // ours
-
-	// An instance that runs only "company" claims the untagged review and company's, in id order, never personal's.
-	var got []int
-	for {
-		r, err := s.ClaimNext([]string{"company"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r == nil {
-			break
-		}
-		got = append(got, r.Number)
-	}
-	if want := []int{2, 3}; !slices.Equal(got, want) {
-		t.Errorf("company instance claimed %v, want %v (never personal's #1)", got, want)
-	}
-	if r, _ := s.Get(1); r.Status != Queued {
-		t.Errorf("personal review #1 = %q, want still Queued (left for its own instance)", r.Status)
-	}
-	// A default instance (empty names) claims only untagged reviews; #1 is tagged personal, so nothing is claimable.
-	if r, err := s.ClaimNext(nil); err != nil || r != nil {
-		t.Errorf("default instance claimed %v (err %v), want nothing (only #1 left, and it is tagged)", r, err)
-	}
-}
-
 // OpenMemory gives an ephemeral store: a review round-trips within it, and a second one is independent — it keeps
 // nothing on disk, for a one-shot CI run.
 func TestOpenMemory(t *testing.T) {
@@ -711,8 +670,21 @@ func TestQueueOrder(t *testing.T) {
 	medium := queue(3, "auto", 200)
 	smallToo := queue(4, "auto", 20)
 	mine := queue(5, "manual", 1500)
+	// next claims the first queued review in Active's order, as a worker with a single channel and org does.
+	next := func() (*Review, error) {
+		active, err := s.Active()
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range active {
+			if r.Status == Queued {
+				return s.Claim(r.ID)
+			}
+		}
+		return nil, nil
+	}
 
-	first, err := s.ClaimNext(nil)
+	first, err := next()
 	if err != nil || first.ID != mine {
 		t.Fatalf("first claimed = %+v, %v; want the one you asked for (%d)", first, err, mine)
 	}
@@ -731,11 +703,11 @@ func TestQueueOrder(t *testing.T) {
 		t.Errorf("Active = %v, want %v", got, want)
 	}
 	for _, want := range []int64{small, smallToo, medium, large} {
-		if r, err := s.ClaimNext(nil); err != nil || r.ID != want {
+		if r, err := next(); err != nil || r.ID != want {
 			t.Fatalf("claimed %+v, %v; want %d", r, err, want)
 		}
 	}
-	if r, err := s.ClaimNext(nil); r != nil || err != nil {
+	if r, err := next(); r != nil || err != nil {
 		t.Errorf("an empty queue gave %+v, %v", r, err)
 	}
 }

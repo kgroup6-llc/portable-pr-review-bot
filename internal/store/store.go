@@ -395,31 +395,32 @@ func (s *Store) PreviousComplete(repo string, number int, before int64) (*Review
 // and cheap to review, then the oldest.
 const queueOrder = `source <> 'manual', additions + deletions, id`
 
-// ClaimNext marks the next queued review (see queueOrder) this instance may run as running and returns it (nil if none
-// are claimable). It claims only reviews whose channel is one of names, plus untagged (default-channel)
-// reviews, so an instance that runs a subset of channels never pulls another channel's review and runs it
-// under the wrong (ambient) identity. An empty names claims only untagged reviews — today's single-channel
-// behavior, where every review is untagged.
-func (s *Store) ClaimNext(names []string) (*Review, error) {
-	cond := "channel = ''"
-	args := []any{Running, now(), Queued}
-	if len(names) > 0 {
-		cond = "(channel = '' OR channel IN (" + strings.TrimPrefix(strings.Repeat(",?", len(names)), ",") + "))"
-		for _, n := range names {
-			args = append(args, n)
-		}
-	}
-	q := `UPDATE reviews SET status = ?, started_at = ?, stage = 'starting'
-	  WHERE id = (SELECT id FROM reviews WHERE status = ? AND ` + cond + ` ORDER BY ` + queueOrder + ` LIMIT 1) RETURNING id`
-	var id int64
-	err := s.db.QueryRow(q, args...).Scan(&id)
+// Claim marks queued review id as running (from now, at its first stage) and returns it: nil when it is no longer
+// queued (another worker or instance took it first, or it was stopped meanwhile). Which one to claim is the daemon's
+// choice (its fair queue); Active lists them in the queue's order.
+func (s *Store) Claim(id int64) (*Review, error) {
+	var got int64
+	err := s.db.QueryRow(`UPDATE reviews SET status = ?, started_at = ?, stage = 'starting' WHERE id = ? AND status = ?
+	  RETURNING id`, Running, now(), id, Queued).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.Get(id)
+	return s.Get(got)
+}
+
+// FailRunning marks review id failed with errText if it is still running, and says whether it was: for a review whose
+// run ended without recording how, so it doesn't stay "running" until the next restart.
+func (s *Store) FailRunning(id int64, errText string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE reviews SET status = ?, stage = '', decision = 'failed', error = ?, finished_at = ?
+	  WHERE id = ? AND status = ?`, Failed, errText, now(), id, Running)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // HeldReviews returns the reviews held back while automatic reviews were off, oldest first: the PRs you can start.
